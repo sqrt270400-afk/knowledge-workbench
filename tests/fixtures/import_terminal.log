@@ -1,0 +1,4 @@
+2026-01-08 10:00:00 command: fc-list :lang=zh
+2026-01-08 10:00:00 result: no Chinese fonts available
+2026-01-08 10:00:01 command: pdffonts report.pdf
+2026-01-08 10:00:01 result: CJK font missing from PDF

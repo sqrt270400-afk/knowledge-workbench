@@ -1,0 +1,133 @@
+name: zhixu
+
+x-backend: &backend
+  build:
+    context: .
+    dockerfile: server/Dockerfile
+    args:
+      INSTALL_ML: ${INSTALL_ML:-0}
+  image: zhixu-backend:1.0.0
+  environment:
+    KNOWLEDGE_DATA_DIR: /data
+    KNOWLEDGE_POSTGRES_HOST: postgres
+    POSTGRES_USER: ${POSTGRES_USER:-zhixu}
+    POSTGRES_DB: ${POSTGRES_DB:-zhixu}
+    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    OPENSEARCH_URL: http://search:9200
+    NEO4J_URL: http://graph:7474
+    NEO4J_USER: neo4j
+    NEO4J_PASSWORD: ${NEO4J_PASSWORD:?Set NEO4J_PASSWORD in .env}
+    OLLAMA_URL: http://ollama:11434
+    OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:4b}
+    OCR_LANGUAGES: ${OCR_LANGUAGES:-chi_sim+eng}
+    DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+    DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-chat}
+    KNOWLEDGE_E5_MODEL: ${KNOWLEDGE_E5_MODEL:-}
+    KNOWLEDGE_E5_REVISION: ${KNOWLEDGE_E5_REVISION:-local-e5-small-v1}
+    KNOWLEDGE_RERANKER_MODEL: ${KNOWLEDGE_RERANKER_MODEL:-}
+    HF_HUB_OFFLINE: "1"
+    TRANSFORMERS_OFFLINE: "1"
+  volumes:
+    - files:/data
+    - ./models:/models:ro
+
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.1-pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-zhixu}
+      POSTGRES_DB: ${POSTGRES_DB:-zhixu}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-zhixu} -d ${POSTGRES_DB:-zhixu}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  search:
+    image: opensearchproject/opensearch:2.19.3
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      DISABLE_SECURITY_PLUGIN: "true"
+      OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m"
+    volumes:
+      - search:/usr/share/opensearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=2s' >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 25
+
+  graph:
+    image: neo4j:5.26.34-community
+    restart: unless-stopped
+    environment:
+      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:?Set NEO4J_PASSWORD in .env}
+    volumes:
+      - graph:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:7474/ >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  ollama:
+    image: ollama/ollama:0.6.8
+    restart: unless-stopped
+    volumes:
+      - models:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  migrate:
+    <<: *backend
+    command: ["python", "-m", "server.migrate"]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    <<: *backend
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/ready', timeout=10)"]
+      interval: 10s
+      timeout: 12s
+      retries: 20
+
+  worker:
+    <<: *backend
+    restart: unless-stopped
+    command: ["python", "-m", "server.worker"]
+    depends_on:
+      api: { condition: service_healthy }
+
+  web:
+    build: ./web
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    depends_on:
+      api: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1/api/v1/health/ready"]
+      interval: 10s
+      timeout: 12s
+      retries: 12
+
+volumes:
+  postgres:
+  search:
+  graph:
+  models:
+  files:

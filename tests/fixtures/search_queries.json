@@ -1,0 +1,7 @@
+[
+  {"query":"fc-cache -f","expected_title":"容器中文字体配置"},
+  {"query":"文档预览里面中文变成一格一格的小方块，要怎么处理？","expected_title":"容器中文字体配置"},
+  {"query":"如何提取扫描件中的文字？","expected_title":"PDF 文字提取与 OCR"},
+  {"query":"RRF","expected_title":"本地混合检索"},
+  {"query":"qz_0190_no_evidence","expected_title":null}
+]

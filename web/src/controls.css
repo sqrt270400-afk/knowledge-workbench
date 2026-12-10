@@ -1,0 +1,159 @@
+:root {
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='m4 6 4 4 4-4' stroke='%2350449b' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --picker-surface: color-mix(in srgb, var(--color-base) 70%, var(--color-highlight));
+  --picker-active: color-mix(in srgb, var(--color-blurple) 12%, var(--color-base));
+  --picker-shadow: 0 5px 16px rgb(61 68 81 / 17%), inset 0 1px rgb(255 255 255 / 75%);
+}
+
+select {
+  appearance: none;
+  padding: 8px 36px 8px 12px;
+  background-image: var(--select-chevron);
+  background-position: right 11px center;
+  background-repeat: no-repeat;
+  background-size: 15px;
+  box-shadow: var(--shadow-pressed);
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+select:not(:disabled):hover { background-color: var(--picker-surface); }
+select:disabled { cursor: not-allowed; }
+select:focus-visible { outline-offset: 2px; }
+
+.filter-toolbar > select { min-inline-size: min(115px, 100%); }
+.graph-workspace .graph-toolbar select { padding-inline: 10px 30px; background-position: right 8px center; }
+
+.workspace-picker:has(.space-select select:hover) { background: var(--picker-surface); }
+.workspace-picker .space-select select {
+  padding: 0 24px 0 1px;
+  background: transparent var(--select-chevron) right center / 15px no-repeat;
+}
+
+.dropdown, .scope-list {
+  max-inline-size: calc(100vw - 24px);
+  padding: 5px;
+  border: 0;
+  border-radius: var(--radius-buttons);
+  background: var(--picker-surface);
+  box-shadow: var(--picker-shadow);
+}
+
+.dropdown a, .scope-list .checkbox { border-radius: 11px; }
+.dropdown a { min-block-size: 40px; }
+.dropdown a svg { color: var(--sk-body-link-color); }
+.dropdown a:is(:hover, :focus-visible),
+.scope-list .checkbox:is(:hover, :focus-within) {
+  background: var(--picker-active);
+  box-shadow: none;
+}
+
+.scope-control { max-inline-size: 100%; }
+.scope-control summary {
+  justify-content: space-between;
+  gap: 8px;
+  padding-inline: 12px;
+  border: 0;
+  border-radius: var(--radius-inputs);
+  box-shadow: var(--shadow-pressed);
+}
+
+.scope-control summary::after {
+  content: "";
+  flex: 0 0 15px;
+  block-size: 15px;
+  margin: 0;
+  background: var(--select-chevron) center / contain no-repeat;
+}
+
+.scope-control[open] summary::after,
+.create-button[aria-expanded="true"] > svg:last-child { transform: rotate(180deg); }
+.scope-control[open] summary, .create-button[aria-expanded="true"] { background: var(--picker-active); }
+.scope-list { inset-inline-start: 0; min-inline-size: 100%; max-block-size: min(320px, 45dvh); overflow: auto; }
+.scope-list .checkbox { min-block-size: 38px; padding: 5px 8px; overflow-wrap: anywhere; }
+
+@media (min-width: 768px) {
+  .graph-workspace .graph-toolbar select { min-inline-size: 90px; }
+}
+
+@media (max-width: 767px) {
+  select, .scope-list .checkbox, .scope-control summary { min-block-size: 44px; }
+  .graph-workspace .graph-toolbar select { padding-inline: 8px 24px; }
+  .workspace-picker .space-select select { min-block-size: 24px; }
+}
+
+@supports (appearance: base-select) and selector(select::picker(select)) {
+  select, select::picker(select) { appearance: base-select; }
+  select, .workspace-picker .space-select select { background-image: none; padding-inline-end: 10px; }
+  .graph-workspace .graph-toolbar select { padding-inline-end: 7px; }
+
+  select::picker-icon {
+    content: "";
+    flex: 0 0 15px;
+    block-size: 15px;
+    align-self: center;
+    margin-inline-start: auto;
+    background: var(--select-chevron) center / contain no-repeat;
+  }
+
+  select:open { background-color: var(--picker-surface); }
+  select:open::picker-icon { transform: rotate(180deg); }
+
+  select::picker(select) {
+    min-inline-size: max(132px, anchor-size(width));
+    max-inline-size: calc(100vw - 16px);
+    max-block-size: min(320px, 50dvh);
+    margin-block: 4px;
+    padding: 5px;
+    border: 0;
+    border-radius: var(--radius-buttons);
+    background: var(--picker-surface);
+    color: var(--text);
+    box-shadow: var(--picker-shadow);
+    font: var(--text-body)/1.4 var(--font-sans);
+    overscroll-behavior: contain;
+  }
+
+  select option {
+    min-block-size: 36px;
+    padding: 6px 9px;
+    border-radius: 10px;
+    gap: 6px;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    cursor: pointer;
+  }
+
+  select option:checked {
+    color: var(--sk-body-link-color);
+    background: var(--picker-active);
+    font-weight: 600;
+  }
+
+  select option::checkmark { color: var(--sk-body-link-color); order: 1; margin-inline-start: auto; }
+  select option:not(:disabled):is(:hover, :focus-visible) { background: var(--picker-active); }
+  select option:focus-visible { outline-offset: -2px; }
+  select option:disabled { color: var(--muted); cursor: not-allowed; }
+
+  @media (max-width: 767px) {
+    select option { min-block-size: 44px; }
+  }
+}
+
+@media (min-width: 768px) {
+  .is-collapsed .workspace-picker .space-select select {
+    opacity: 1;
+    padding: 0;
+    background: transparent;
+    color: transparent;
+    outline: none;
+  }
+
+  .is-collapsed .workspace-picker .space-select select::picker-icon { display: none; }
+}
+
+@media (forced-colors: active) {
+  select, select::picker(select) { appearance: auto; }
+  select { border: 1px solid ButtonText; background-image: none; }
+  .is-collapsed .workspace-picker .space-select select { opacity: 0; }
+}

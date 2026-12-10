@@ -1,0 +1,13 @@
+.venv/
+.data/
+.env
+__pycache__/
+*.pyc
+.pytest_cache/
+node_modules/
+dist/
+playwright-report/
+test-results/
+
+# 本地演示知识库（体积较大，按需运行 import_vault 导入）
+IT/
