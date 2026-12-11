@@ -121,7 +121,7 @@ def models(user: c.User):
     }
 
 
-dist = c.ROOT / "web" / "dist"
+dist = c.BUNDLE_ROOT / "web" / "dist"
 if (dist / "assets").is_dir():
     app.mount("/assets", StaticFiles(directory=dist / "assets"), name="web-assets")
 

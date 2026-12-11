@@ -9,6 +9,7 @@ import json
 import os
 import re
 import secrets
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated
@@ -21,11 +22,38 @@ from sqlalchemy import JSON, Index, String, create_engine, event, select, text
 from sqlalchemy.engine import URL
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
-ROOT = Path(__file__).resolve().parents[1]
+def _resolve_roots() -> tuple[Path, Path]:
+    if getattr(sys, "frozen", False):
+        bundle = Path(getattr(sys, "_MEIPASS", Path(sys.executable).resolve().parent)).resolve()
+        app_root = Path(sys.executable).resolve().parent
+        return bundle, app_root
+    repo = Path(__file__).resolve().parents[1]
+    return repo, repo
+
+
+def _resolve_data_dir(app_root: Path) -> Path:
+    configured = os.getenv("KNOWLEDGE_DATA_DIR")
+    if configured:
+        target = Path(configured).resolve()
+        target.mkdir(parents=True, exist_ok=True)
+        return target
+    portable = (app_root / ".data").resolve()
+    try:
+        portable.mkdir(parents=True, exist_ok=True)
+        probe = portable / f".write-check-{os.getpid()}"
+        probe.touch(exist_ok=True)
+        probe.unlink(missing_ok=True)
+        return portable
+    except OSError:
+        fallback = (Path(os.getenv("LOCALAPPDATA") or Path.home()) / "Zhixu" / "data").resolve()
+        fallback.mkdir(parents=True, exist_ok=True)
+        return fallback
+
+
+BUNDLE_ROOT, ROOT = _resolve_roots()
 load_dotenv(ROOT / ".env")
 settings = os.environ
-DATA_DIR = Path(os.getenv("KNOWLEDGE_DATA_DIR", str(ROOT / ".data"))).resolve()
-DATA_DIR.mkdir(parents=True, exist_ok=True)
+DATA_DIR = _resolve_data_dir(ROOT)
 DATABASE_URL = os.getenv("DATABASE_URL") or f"sqlite:///{(DATA_DIR / 'knowledge.sqlite3').as_posix()}"
 if os.getenv("KNOWLEDGE_POSTGRES_HOST") and not os.getenv("DATABASE_URL"):
     DATABASE_URL = URL.create(
@@ -476,8 +504,8 @@ def publish(db, workspace_id, payload, note=None, *, note_id=None, known_note_id
 def migrate():
     from alembic import command
     from alembic.config import Config
-    config = Config(str(ROOT / "alembic.ini"))
-    config.set_main_option("script_location", str(ROOT / "server" / "migrations"))
+    config = Config(str(BUNDLE_ROOT / "alembic.ini"))
+    config.set_main_option("script_location", str(BUNDLE_ROOT / "server" / "migrations"))
     with engine.begin() as connection:
         config.attributes["connection"] = connection
         command.upgrade(config, "head")
