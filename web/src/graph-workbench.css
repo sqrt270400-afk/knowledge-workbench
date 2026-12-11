@@ -3,11 +3,11 @@
   width: 100%;
   max-width: none;
   min-height: 480px;
-  padding: 17px var(--workbench-gutter, 16px) 15px;
+  padding: 15px var(--workbench-gutter, 16px) 15px;
 }
 
 .graph-workspace .graph-heading {
-  margin-bottom: 13px;
+  margin-bottom: 12px;
 }
 
 .graph-workspace .graph-heading h1 {
@@ -51,8 +51,8 @@
 .graph-metrics {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: clamp(12px, 1.6vw, 24px);
-  margin: 0 0 var(--spacing-16);
+  gap: clamp(12px, 1.5vw, 20px);
+  margin: 0 0 14px;
 }
 
 .graph-metric {
@@ -62,27 +62,45 @@
   align-items: start;
   justify-content: center;
   min-width: 0;
-  min-height: 67px;
-  padding: 10px 20px 10px 62px;
+  min-height: 58px;
+  padding: 8px 18px 8px 58px;
   border: 0;
   border-radius: var(--radius-cards);
   background: var(--color-base);
   box-shadow: var(--shadow-raised);
+  transition: box-shadow 220ms ease-out, transform 220ms ease-out;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .graph-metric:hover {
+    box-shadow: var(--shadow-hover);
+    transform: translateY(-1px);
+  }
+}
+
+:is(.reduce-motion, [data-motion="reduced"]) .graph-metric:hover {
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .graph-metric:hover {
+    transform: none;
+  }
 }
 
 .graph-metric dt {
   color: var(--muted);
   font-size: 12px;
-  line-height: 19px;
+  line-height: 18px;
 }
 
 .graph-metric dd {
   margin: 0;
   color: var(--text);
-  font-size: 24px;
+  font-size: 22px;
   font-variant-numeric: tabular-nums;
   line-height: 1.1;
-  letter-spacing: -.015em;
+  letter-spacing: -.018em;
   font-weight: 600;
 }
 
@@ -93,20 +111,21 @@
   height: 32px;
   place-items: center;
   flex: 0 0 32px;
-  border-radius: var(--radius-buttons);
-  color: var(--text);
+  border-radius: 12px;
+  color: var(--color-blurple);
   background: var(--color-base);
+  box-shadow: var(--shadow-pressed);
 }
 
 .graph-metric-icon {
   position: absolute;
   top: 50%;
-  left: 18px;
+  left: 16px;
   transform: translateY(-50%);
 }
 
 .graph-metric-semantic .graph-metric-icon {
-  color: var(--muted);
+  color: #4d7b76;
   background: var(--color-base);
 }
 
@@ -140,7 +159,7 @@
 }
 
 .graph-workspace .graph-canvas {
-  background: var(--color-base);
+  background: radial-gradient(ellipse 88% 82% at 50% 44%, #eaedf4 0%, var(--color-base) 66%, #d6dce6 100%);
   border-radius: var(--radius-buttons);
   box-shadow: var(--shadow-recessed);
 }
@@ -156,12 +175,16 @@
 
 .graph-workspace .graph-overlays {
   justify-content: flex-end;
-  inset: auto 11px 11px;
+  inset: auto 12px 12px;
 }
 
 .graph-workspace .zoom-tools {
   width: max-content;
+  gap: 3px;
+  padding: 4px;
   border: 0;
+  background: rgb(224 229 236 / 88%);
+  backdrop-filter: blur(10px);
   box-shadow: var(--shadow-hover);
   border-radius: var(--radius-buttons);
 }
@@ -220,10 +243,10 @@
   }
 }
 
-.graph-workspace .graph-legend .legend-note { background: radial-gradient(circle at 32% 28% var(--in-oklab), #8fa8c7, #576c87 64%, #374659); }
-.graph-workspace .graph-legend .legend-tag { background: radial-gradient(circle at 32% 28% var(--in-oklab), #8ac0c2, #4e7a7d 64%, #315154); }
-.graph-workspace .graph-legend .legend-folder { background: radial-gradient(circle at 32% 28% var(--in-oklab), #b8aa99, #7d7166 64%, #524941); }
-.graph-workspace .graph-legend .legend-entity { background: transparent; border-color: #424c5c; box-shadow: inset 0 1px 1px rgb(255 255 255 / 65%); }
+.graph-workspace .graph-legend .legend-note { background: radial-gradient(circle at 32% 28% var(--in-oklab), #94adc9, #5b6e86 64%, #384659); }
+.graph-workspace .graph-legend .legend-tag { background: radial-gradient(circle at 32% 28% var(--in-oklab), #8cc1bc, #4d7b76 64%, #30524e); }
+.graph-workspace .graph-legend .legend-folder { background: radial-gradient(circle at 32% 28% var(--in-oklab), #beaf9d, #877561 64%, #574a3c); }
+.graph-workspace .graph-legend .legend-entity { background: radial-gradient(circle at 32% 28% var(--in-oklab), #7d8ca1, #475365 64%, #2d3542); }
 .graph-workspace .graph-legend .legend-explicit { border-color: #7a818e; }
 .graph-workspace .graph-legend .legend-semantic { border-color: #7a818e; }
 .graph-workspace .graph-legend button[aria-pressed="true"] i:not(.legend-explicit, .legend-semantic) { background: var(--color-blurple); border-color: var(--color-blurple); }

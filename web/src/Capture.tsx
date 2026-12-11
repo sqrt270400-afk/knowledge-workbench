@@ -1,9 +1,10 @@
 import { ArrowDownToLine, FileText, FolderOpen, Globe2, Inbox, Link2, Plus, RefreshCw, Send, Square, Terminal, UploadCloud } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, apiBase, errorMessage, type Folder, formatDate, labelOf, type List, noteHref, splitTags, useResource, withQuery, type Workspace } from "./api";
 import { Badge, Empty, ErrorBox, Field, Loading, Modal, Notice, Page, Row, Segmented, submit, Tags, useAction } from "./ui";
 import { Markdown } from "./markdown";
+import { gsap, MOTION_EASE, MotionPreference, useGSAP } from "./motion";
 import "./content-workbench.css";
 
 type Props = { workspace: Workspace };
@@ -36,6 +37,12 @@ export function ImportCenter({ workspace }: Props) {
   const folders = useResource<List<Folder>>(withQuery("/folders", { workspace_id: workspace.id }));
   const active = record.data?.items?.some(item => ["queued", "pending", "processing", "running", "received", "retrying"].includes(item.status)) || false;
   const fileInput = useRef<HTMLInputElement>(null);
+  const modeBodyRef = useRef<HTMLDivElement>(null);
+  const reduced = useContext(MotionPreference);
+  useGSAP(() => {
+    if (reduced || !modeBodyRef.current) return;
+    gsap.from(modeBodyRef.current, { y: 7, opacity: 0.55, duration: 0.24, ease: MOTION_EASE.out, clearProps: "transform,opacity" });
+  }, { scope: modeBodyRef, dependencies: [mode, reduced], revertOnUpdate: true });
   useEffect(() => {
     if (!active && !feedback.length) return;
     const timer = setInterval(() => setRevision(value => value + 1), active ? 1600 : 5000);
@@ -68,6 +75,7 @@ export function ImportCenter({ workspace }: Props) {
     <div className="capture-layout intake-workbench">
       <form className="form-stack capture-form content-paper" onSubmit={submit(queue)}>
         <Segmented values={[["file", "上传文件"], ["paste", "粘贴文本"], ["conversation", "导入对话"]]} value={mode} onChange={setMode} label="采集方式" />
+        <div className="form-stack" ref={modeBodyRef}>
         {mode === "file" ? <div className={drag ? "dropzone dragging" : "dropzone"} onDragOver={event => { event.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)} onDrop={event => { event.preventDefault(); setDrag(false); setFiles(Array.from(event.dataTransfer.files)); }}>
           <span className="capture-drop-icon"><UploadCloud size={26} strokeWidth={1.65} /></span><strong>拖放资料到这里</strong><p>Markdown、Word、PDF、图片、代码和日志 · 单个文件上限 20 MiB</p><input ref={fileInput} className="sr-only" type="file" id="import-files" multiple onChange={event => setFiles(Array.from(event.target.files || []))} /><label className="button" htmlFor="import-files" onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); fileInput.current?.click(); } }} tabIndex={0}>选择文件</label>
           {!!files.length && <ul>{files.map((file, index) => <li key={file.name + index}>{file.name}</li>)}</ul>}
@@ -75,6 +83,7 @@ export function ImportCenter({ workspace }: Props) {
           <div className="form-grid"><Field label="资料标题"><input value={title} onChange={event => setTitle(event.target.value)} placeholder="留空时从内容提取" /></Field>{mode === "paste" && <Field label="资料类型"><select value={kind} onChange={event => setKind(event.target.value)}>{["markdown", "rich_text", "code", "log", "web"].map(item => <option key={item} value={item}>{labelOf(item)}</option>)}</select></Field>}<Field label="来源网址"><input type="url" value={url} onChange={event => setUrl(event.target.value)} placeholder="可选" /></Field></div>
           <Field label={mode === "conversation" ? "对话正文" : "资料正文"}><textarea rows={9} value={text} onChange={event => setText(event.target.value)} placeholder={mode === "conversation" ? "粘贴问答记录，保留原始轮次内容。" : "粘贴文本、代码或日志。"} required /></Field>
         </>}
+        </div>
         <div className="form-grid"><Field label="目标目录"><select value={folder} onChange={event => setFolder(event.target.value)}><option value="">无目录</option>{folders.data?.items?.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select></Field><Field label="语言"><input value={language} onChange={event => setLanguage(event.target.value)} placeholder="可选" /></Field><Field label="运行环境"><input value={environment} onChange={event => setEnvironment(event.target.value)} placeholder="可选" /></Field></div>
         <ErrorBox message={action.error} />
         {feedback.map((item, index) => item.error ? <ErrorBox key={index} message={item.title + " · " + item.error} /> : <Notice success key={index}>{item.title} 已加入解析队列。</Notice>)}

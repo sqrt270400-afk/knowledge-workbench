@@ -36,7 +36,15 @@ type ViewControls = Pick<EventTarget, "addEventListener" | "removeEventListener"
   maxPolarAngle: number;
 };
 type SceneLink<E> = { edge: E; object: ReturnType<typeof makeLink> };
-type DragCue<E> = { id: string; amount: number; links: SceneLink<E>[] };
+type DragCue<E> = {
+  id: string;
+  amount: number;
+  links: SceneLink<E>[];
+  neighbourIds: string[];
+  lastX: number;
+  lastY: number;
+  lastZ: number;
+};
 type SceneNodeEntry<N extends Node> = {
   node: N;
   group: Group;
@@ -44,7 +52,18 @@ type SceneNodeEntry<N extends Node> = {
   sphereMesh: Mesh;
   hardwareGroup: Group;
   orbitGroup: Group;
+  haloSprite: Sprite;
+  axialEuler: [number, number, number];
   baseOrbitEuler: [number, number, number];
+  motionPhase: number;
+  spinSpeed: number;
+  spin: number;
+  hoverAmount: number;
+  hoverTween?: ReturnType<typeof gsap.to>;
+  entranceScale: number;
+  dragBankX: number;
+  dragBankY: number;
+  dragSpinBoost: number;
   materialEntry: NodeMaterialEntry;
   baseRadius: number;
 };
@@ -68,9 +87,15 @@ const defaultCaptionOffset = 22;
 const dragAccent = new Color("#6d5dfc");
 const minZoomDistance = 75;
 const maxZoomDistance = 3200;
-const orbitDamping = .075;
+const orbitDamping = 0.072;
 const noopRaycast = () => {};
 const endpointId = (endpoint: string | Node) => typeof endpoint === "string" ? endpoint : endpoint.id;
+
+// 3D Plastic Constant (generalized golden ratio) for R3 low-discrepancy uniform sampling.
+const PLASTIC_3D = 1.2207440846057595;
+const R3_A1 = 1 / PLASTIC_3D;
+const R3_A2 = 1 / (PLASTIC_3D * PLASTIC_3D);
+const R3_A3 = 1 / (PLASTIC_3D * PLASTIC_3D * PLASTIC_3D);
 
 function hashString(input: string): number {
   let hash = 2166136261;
@@ -88,68 +113,169 @@ function ensureStudioLens(camera: PerspectiveCamera) {
   }
 }
 
-function distributeInBox(count: number, aspect: number): Point[] {
-  if (count < 2) return count ? [{ x: 0, y: 0, z: 0 }] : [];
+/**
+ * Uniformly distributes nodes across the full usable 3D frustum volume.
+ * Uses R3 low-discrepancy blue-noise seeding inside a squircle-prism (p=4 superellipsoid)
+ * matched to the canvas aspect ratio, followed by isotropic constrained relaxation so
+ * spheres fill corners, edges, and center evenly without clustering or overlap.
+ */
+function distributeUniformVolume(count: number, aspect: number): Point[] {
+  if (!count) return [];
+  if (count === 1) return [{ x: 0, y: 0, z: 0 }];
 
-  const boxAspect = Math.max(.78, Math.min(2.25, Math.sqrt(aspect) * 1.28));
-  const height = Math.max(272, 124 * Math.cbrt(count / boxAspect));
-  const half: [number, number, number] = [height * boxAspect / 2, height / 2, height * .55];
-  const points: Point[] = [];
-  const separationSquared = (.66 * Math.cbrt(8 * half[0] * half[1] * half[2] / count)) ** 2;
-  let seed = 0x9e3779b9;
-  const jitter = () => {
-    seed ^= seed << 13;
-    seed ^= seed >>> 17;
-    seed ^= seed << 5;
-    return .18 + (seed >>> 0) / 0x100000000 * .64;
-  };
+  const boxAspect = Math.max(0.56, Math.min(3.2, aspect * 0.96));
+  const height = Math.max(296, 134 * Math.cbrt(count / Math.max(0.75, boxAspect)));
+  const halfX = height * boxAspect * 0.5;
+  const halfY = height * 0.5;
+  const halfZ = height * Math.min(0.38, Math.max(0.28, 0.34 * Math.sqrt(boxAspect)));
 
-  // Split the actual volume, not the camera projection. The cut allocates equal
-  // volume per node, even when the two child regions have different counts.
-  function sample(low: number[], high: number[], size: number) {
-    const span = high.map((value, axis) => value - low[axis]);
-    if (size === 1) {
-      // Keep the jitter, but retry inside the same cell if a neighbor is too close.
-      // The bounded search runs only when the graph layout is created.
-      let best = { x: 0, y: 0, z: 0 };
-      let bestClearance = -1;
-      for (let attempt = 0; attempt < 8; attempt++) {
-        const [x, y, z] = span.map((extent, axis) => low[axis] + extent * jitter());
-        let clearance = separationSquared;
-        for (const point of points) {
-          clearance = Math.min(clearance, (x - point.x) ** 2 + (y - point.y) ** 2 + (z - point.z) ** 2);
-          if (clearance <= bestClearance) break;
-        }
-        if (clearance > bestClearance) {
-          best = { x, y, z };
-          bestClearance = clearance;
-        }
-        if (clearance >= separationSquared) break;
-      }
-      points.push(best);
-      return;
+  // Work in normalized coordinates [-1, 1]^3 with aspect-aware distance metric.
+  const norm: Array<[number, number, number]> = [];
+  // Index 0 (initially focused node) sits at the front-center anchor.
+  const anchorZ = count <= 3 ? 0.08 : 0.16;
+  norm.push([0, 0, anchorZ]);
+
+  const remaining = count - 1;
+  if (remaining <= 10) {
+    // For small-to-medium counts, distribute evenly around a balanced architectural
+    // two-ring constellation across all quadrants so every corner of the canvas breathes.
+    for (let k = 0; k < remaining; k++) {
+      const angle = ((k + 0.5) / remaining) * Math.PI * 2 + 0.24;
+      const radial = remaining <= 4 ? 0.74 : (k % 2 === 0 ? 0.82 : 0.58);
+      const zLayer = (((k * 2 + 1) % 3) - 1) * 0.56;
+      norm.push([
+        Math.cos(angle) * radial,
+        Math.sin(angle) * radial,
+        zLayer,
+      ]);
     }
-    const axis = span[0] >= span[1] && span[0] >= span[2] ? 0 : span[1] >= span[2] ? 1 : 2;
-    const leftCount = Math.floor(size / 2);
-    const cut = low[axis] + span[axis] * leftCount / size;
-    const leftHigh = [...high];
-    const rightLow = [...low];
-    leftHigh[axis] = rightLow[axis] = cut;
-    sample(low, leftHigh, leftCount);
-    sample(rightLow, high, size - leftCount);
+  } else {
+    // R3 quasi-random sequence gives optimal low-discrepancy uniformity in 3D and all 2D projections.
+    for (let k = 1; k <= remaining; k++) {
+      let u = (((0.5 + k * R3_A1) % 1) * 2 - 1) * 0.96;
+      let v = (((0.5 + k * R3_A2) % 1) * 2 - 1) * 0.96;
+      let w = (((0.5 + k * R3_A3) % 1) * 2 - 1) * 0.92;
+      // Gently round only the sharpest corners via p=4 superellipsoid projection.
+      const r4 = Math.pow(Math.pow(Math.abs(u), 4) + Math.pow(Math.abs(v), 4) + Math.pow(Math.abs(w), 4), 0.25);
+      if (r4 > 0.96) {
+        const s = 0.96 / r4;
+        u *= s;
+        v *= s;
+        w *= s;
+      }
+      norm.push([u, v, w]);
+    }
   }
-  sample(half.map(value => -value), half, count);
 
-  // Assign the first (initially focused) node to the sample nearest the center.
-  const centerDistance = (point: Point) => (point.x / half[0]) ** 2 + (point.y / half[1]) ** 2 + (point.z / half[2]) ** 2;
-  const centerIndex = points.reduce((closest, point, index) => centerDistance(point) < centerDistance(points[closest]) ? index : closest, 0);
-  [points[0], points[centerIndex]] = [points[centerIndex], points[0]];
-  return points;
+  // Isotropic constrained Lloyd-like relaxation in world-proportional 3D + 2D viewport metric.
+  const weightX = boxAspect;
+  const weightY = 1.0;
+  const weightZ = 0.72;
+  const avgWeight = Math.cbrt(weightX * weightY * weightZ);
+  const wx = weightX / avgWeight;
+  const wy = weightY / avgWeight;
+  const wz = weightZ / avgWeight;
+
+  const targetSep = Math.min(0.76, 1.98 / Math.cbrt(count));
+  const targetXySep = Math.min(0.72, 1.62 / Math.sqrt(count));
+  const passes = count > 80 ? 18 : 30;
+  const forces = new Float32Array(count * 3);
+
+  for (let pass = 0; pass < passes; pass++) {
+    forces.fill(0);
+    const step = 0.44 * (1 - pass / (passes * 1.45));
+
+    for (let i = 0; i < count; i++) {
+      const a = norm[i];
+      for (let j = i + 1; j < count; j++) {
+        const b = norm[j];
+        const dx = (a[0] - b[0]) * wx;
+        const dy = (a[1] - b[1]) * wy;
+        const dz = (a[2] - b[2]) * wz;
+        const dist3 = Math.hypot(dx, dy, dz);
+        const dist2 = Math.hypot(dx, dy);
+
+        let fx = 0;
+        let fy = 0;
+        let fz = 0;
+
+        // 1. True 3D volumetric separation.
+        const desired3 = i === 0 ? targetSep * 1.12 : targetSep;
+        if (dist3 < desired3) {
+          const safeDist = Math.max(0.001, dist3);
+          const push = ((desired3 - safeDist) / safeDist) * step;
+          fx += (dx / wx) * push;
+          fy += (dy / wy) * push;
+          fz += (dz / wz) * push;
+        }
+
+        // 2. Gentle 2D XY viewport projection clearance so two spheres at different Z
+        //    never eclipse each other in the initial framing.
+        const desired2 = i === 0 ? targetXySep * 1.1 : targetXySep;
+        if (dist2 < desired2) {
+          const safe2 = Math.max(0.001, dist2);
+          const push2 = ((desired2 - safe2) / safe2) * step * 0.62;
+          fx += (dx / wx) * push2;
+          fy += (dy / wy) * push2;
+        }
+
+        if (fx === 0 && fy === 0 && fz === 0) continue;
+
+        if (i === 0) {
+          // Focus nucleus stays anchored; neighbours yield cleanly around it.
+          forces[j * 3] -= fx * 1.3;
+          forces[j * 3 + 1] -= fy * 1.3;
+          forces[j * 3 + 2] -= fz * 1.3;
+        } else {
+          forces[i * 3] += fx * 0.5;
+          forces[i * 3 + 1] += fy * 0.5;
+          forces[i * 3 + 2] += fz * 0.5;
+          forces[j * 3] -= fx * 0.5;
+          forces[j * 3 + 1] -= fy * 0.5;
+          forces[j * 3 + 2] -= fz * 0.5;
+        }
+      }
+    }
+
+    for (let i = 1; i < count; i++) {
+      const p = norm[i];
+      p[0] += forces[i * 3];
+      p[1] += forces[i * 3 + 1];
+      p[2] += forces[i * 3 + 2];
+
+      // Subtle outward breathing so outer margins stay populated instead of shrinking inward.
+      const radial2 = p[0] * p[0] + p[1] * p[1];
+      if (radial2 > 0.001 && radial2 < 0.78) {
+        const spread = 0.015 * (1 - pass / passes);
+        p[0] *= 1 + spread;
+        p[1] *= 1 + spread;
+      }
+
+      // Soft boundary clamping inside the p=4 superellipsoid volume.
+      p[0] = Math.max(-0.96, Math.min(0.96, p[0]));
+      p[1] = Math.max(-0.95, Math.min(0.95, p[1]));
+      p[2] = Math.max(-0.92, Math.min(0.92, p[2]));
+      const r4 = Math.pow(Math.pow(Math.abs(p[0]), 4) + Math.pow(Math.abs(p[1]), 4) + Math.pow(Math.abs(p[2]), 4), 0.25);
+      if (r4 > 0.965) {
+        const s = 0.965 / r4;
+        p[0] *= s;
+        p[1] *= s;
+        p[2] *= s;
+      }
+    }
+  }
+
+  return norm.map(([u, v, w]) => ({
+    x: u * halfX,
+    y: v * halfY,
+    z: w * halfZ,
+  }));
 }
 
 function fitVolume(nodes: Point[], width: number, height: number, camera: PerspectiveCamera, initial: boolean) {
   ensureStudioLens(camera);
-  const view = initial ? new Vector3(.30, .22, 1).normalize() : camera.getWorldDirection(new Vector3()).negate();
+  // Subtle 3/4 architectural studio angle reveals full edge-to-edge distribution while keeping rich 3D depth.
+  const view = initial ? new Vector3(0.16, 0.11, 1).normalize() : camera.getWorldDirection(new Vector3()).negate();
   const right = new Vector3().crossVectors(camera.up, view).normalize();
   const up = new Vector3().crossVectors(view, right);
   const bounds = new Box3();
@@ -157,14 +283,17 @@ function fitVolume(nodes: Point[], width: number, height: number, camera: Perspe
   for (const point of nodes) bounds.expandByPoint(relative.set(point.x, point.y, point.z));
   const center = bounds.getCenter(new Vector3());
   const halfFov = Math.tan(camera.fov * Math.PI / 360);
-  const horizontal = halfFov * Math.max(48, width - 2 * Math.min(74, width * .13)) / height;
-  const vertical = halfFov * Math.max(48, height - 2 * Math.min(44, height * .13)) / height;
-  const spherePad = 22;
+  const horizontal = halfFov * Math.max(48, width - 2 * Math.min(40, width * 0.06)) / height;
+  const vertical = halfFov * Math.max(48, height - 2 * Math.min(32, height * 0.065)) / height;
+  const spherePad = 20;
   const fitDistance = () => nodes.reduce((distance, point) => {
     relative.set(point.x, point.y, point.z).sub(center);
-    const required = Math.max((Math.abs(relative.dot(right)) + spherePad) / horizontal, (Math.abs(relative.dot(up)) + spherePad) / vertical);
+    const required = Math.max(
+      (Math.abs(relative.dot(right)) + spherePad) / horizontal,
+      (Math.abs(relative.dot(up)) + spherePad) / vertical,
+    );
     return Math.max(distance, required + relative.dot(view));
-  }, 210);
+  }, 200);
   const initialDistance = fitDistance();
   const projected = new Box3();
   for (const point of nodes) {
@@ -174,7 +303,6 @@ function fitVolume(nodes: Point[], width: number, height: number, camera: Perspe
     const y = relative.dot(up) / depth;
     projected.expandByPoint(relative.set(x, y, 0));
   }
-  // Center the projected nodes so the nearest layer does not bias the scene to one side.
   const projectedCenter = projected.getCenter(relative);
   center.addScaledVector(right, projectedCenter.x * initialDistance).addScaledVector(up, projectedCenter.y * initialDistance);
   const distance = fitDistance();
@@ -205,29 +333,32 @@ function makeCaption(title: string, fontSize: number): Caption {
   const context = canvas.getContext("2d");
   if (!context) return { sprite: new Sprite(new SpriteMaterial({ visible: false })), width: 0, height: 0 };
 
-  const font = `600 ${fontSize}px Inter, system-ui, "Microsoft YaHei", "PingFang SC", sans-serif`;
+  const font = `600 ${fontSize}px Inter, system-ui, "Microsoft YaHei UI", "PingFang SC", sans-serif`;
   context.font = font;
-  const lines = captionLines(title, context, fontSize === 13 ? 178 : 130);
+  const lines = captionLines(title, context, fontSize === 13 ? 174 : 128);
   const lineHeight = fontSize + 4;
-  const width = Math.ceil(Math.max(0, ...lines.map(line => context.measureText(line).width))) + 20;
+  const width = Math.ceil(Math.max(0, ...lines.map(line => context.measureText(line).width))) + 22;
   const height = lines.length * lineHeight + 10;
 
   canvas.width = width * 2;
   canvas.height = height * 2;
   context.scale(2, 2);
-  context.fillStyle = "rgba(233, 238, 245, 0.92)";
+
+  // Subtle alabaster frosted pill with crisp specular rim.
+  const radius = Math.min(9, height / 2);
+  context.fillStyle = "rgba(238, 242, 248, 0.9)";
   context.beginPath();
-  context.roundRect(1.5, 1.5, width - 3, height - 3, 7);
+  context.roundRect(1.5, 1.5, width - 3, height - 3, radius);
   context.fill();
   context.lineWidth = 1;
-  context.strokeStyle = "rgba(255, 255, 255, 0.78)";
+  context.strokeStyle = "rgba(255, 255, 255, 0.86)";
   context.stroke();
 
-  context.fillStyle = "#313846";
+  context.fillStyle = "#2e3544";
   context.font = font;
   context.textAlign = "center";
   context.textBaseline = "middle";
-  lines.forEach((line, index) => context.fillText(line, width / 2, 5 + (index + .5) * lineHeight));
+  lines.forEach((line, index) => context.fillText(line, width / 2, 5 + (index + 0.5) * lineHeight));
 
   const texture = new CanvasTexture(canvas);
   texture.colorSpace = SRGBColorSpace;
@@ -235,7 +366,7 @@ function makeCaption(title: string, fontSize: number): Caption {
     map: texture, transparent: true, depthTest: false, depthWrite: false,
     toneMapped: false, sizeAttenuation: false,
   }));
-  sprite.center.set(.5, 1 + defaultCaptionOffset / height);
+  sprite.center.set(0.5, 1 + defaultCaptionOffset / height);
   sprite.renderOrder = 3;
   sprite.raycast = noopRaycast;
   return { sprite, width, height };
@@ -258,7 +389,7 @@ function makeLink(edge: Edge) {
   const geometry = new BufferGeometry();
   geometry.setAttribute("position", new Float32BufferAttribute(6, 3));
   geometry.setAttribute("lineDistance", new Float32BufferAttribute(2, 1));
-  const style = { color: "#586478", opacity: edge.semantic ? .32 : .22, transparent: true, depthWrite: false };
+  const style = { color: "#606d82", opacity: edge.semantic ? 0.28 : 0.18, transparent: true, depthWrite: false };
   const material = edge.semantic
     ? new LineDashedMaterial({ ...style, dashSize: 3.5, gapSize: 3 })
     : new LineBasicMaterial(style);
@@ -269,11 +400,11 @@ function makeLink(edge: Edge) {
 
 function emphasizeLink(edge: Edge, material: LineBasicMaterial, highlightId?: string, dragAmount = 0) {
   const incident = highlightId && (endpointId(edge.source) === highlightId || endpointId(edge.target) === highlightId);
-  material.color.set(incident ? "#6d5dfc" : "#586478");
-  material.opacity = incident ? .88 : highlightId ? .045 : edge.semantic ? .30 : .19;
+  material.color.set(incident ? "#6d5dfc" : "#606d82");
+  material.opacity = incident ? 0.86 : highlightId ? 0.04 : edge.semantic ? 0.26 : 0.16;
   if (dragAmount > 0) {
-    material.color.lerp(dragAccent, dragAmount * .66);
-    material.opacity += Math.max(0, .70 - material.opacity) * dragAmount;
+    material.color.lerp(dragAccent, Math.min(1, dragAmount * 0.78));
+    material.opacity += Math.max(0, 0.78 - material.opacity) * dragAmount;
   }
 }
 
@@ -304,9 +435,11 @@ export default function Scene<N extends Node, E extends Edge>({
   const emphasizedId = useRef(highlightId);
   const neighbourIdsRef = useRef(neighbourIds);
   const hoveredIdRef = useRef<string | undefined>(undefined);
+  const reducedMotionRef = useRef(Boolean(reducedMotion));
   focusIdRef.current = focusId;
   emphasizedId.current = highlightId;
   neighbourIdsRef.current = neighbourIds;
+  reducedMotionRef.current = Boolean(reducedMotion);
 
   const nodeObjects = useRef(new Map<string, SceneNodeEntry<N>>());
   const linkObjects = useRef(new Map<string, SceneLink<E>>());
@@ -318,33 +451,34 @@ export default function Scene<N extends Node, E extends Edge>({
   const draggingNode = useRef(false);
   const dragCue = useRef<DragCue<E>>();
   const dragTween = useRef<ReturnType<typeof gsap.to>>();
+  const entranceTween = useRef<ReturnType<typeof gsap.to>>();
   const hasPerspective = useRef(false);
+  const sceneOrbitMomentum = useRef({ yaw: 0, pitch: 0, speed: 0 });
   const projection = useMemo(() => new Vector3(), []);
   const worldScratch = useMemo(() => new Vector3(), []);
 
   const sharedGeometries = useMemo(() => {
-    const sphere = new SphereGeometry(1, 48, 36);
-    const rim = new SphereGeometry(1, 40, 30);
-    const outerRing = new TorusGeometry(1.19, 0.028, 14, 60);
-    const collar = new TorusGeometry(1.026, 0.025, 12, 52);
-    const bead = new SphereGeometry(0.074, 14, 10);
+    const sphere = new SphereGeometry(1, 56, 40);
+    const rim = new SphereGeometry(1, 44, 32);
+    const outerRing = new TorusGeometry(1.24, 0.0135, 16, 96);
+    const bead = new SphereGeometry(0.046, 14, 10);
     // Prevent three-forcegraph's ThreeDigest.onRemoveObj from disposing shared unit geometries on partial updates.
-    for (const geom of [sphere, rim, outerRing, collar, bead]) {
+    for (const geom of [sphere, rim, outerRing, bead]) {
       geom.dispose = () => {};
     }
-    return { sphere, rim, outerRing, collar, bead };
+    return { sphere, rim, outerRing, bead };
   }, []);
   const surfaceTextures = useMemo(() => createSurfaceTextures(), []);
 
   const densityScale = useMemo(() => {
     const count = nodes.length;
     if (count <= 12) return 1;
-    if (count <= 28) return Math.max(0.74, Math.pow(12 / count, 0.26));
-    return Math.max(0.48, Math.pow(12 / count, 0.32));
+    if (count <= 28) return Math.max(0.76, Math.pow(12 / count, 0.25));
+    return Math.max(0.5, Math.pow(12 / count, 0.31));
   }, [nodes.length]);
 
-  const aspect = Math.round(Math.max(.5, Math.min(4, width / Math.max(1, height))) * 4) / 4;
-  const positions = useMemo(() => distributeInBox(nodes.length, aspect), [nodes.length, aspect]);
+  const aspect = Math.round(Math.max(0.5, Math.min(4, width / Math.max(1, height))) * 4) / 4;
+  const positions = useMemo(() => distributeUniformVolume(nodes.length, aspect), [nodes.length, aspect]);
   const data = useMemo(() => ({
     nodes: nodes.map((node, index) => ({
       ...node, ...positions[index], fx: undefined, fy: undefined, fz: undefined,
@@ -363,6 +497,12 @@ export default function Scene<N extends Node, E extends Edge>({
   ), [data.nodes, focusId]);
   const fontSize = data.nodes.length > 32 ? 11 : 13;
 
+  const sympathyFor = useCallback((id: string) => {
+    const cue = dragCue.current;
+    if (!cue || cue.amount <= 0 || cue.id === id) return 0;
+    return cue.neighbourIds.includes(id) ? cue.amount * 0.85 : 0;
+  }, []);
+
   const syncNodeVisual = useCallback((id: string) => {
     const entry = nodeObjects.current.get(id);
     if (!entry) return;
@@ -372,33 +512,65 @@ export default function Scene<N extends Node, E extends Edge>({
     const isFocus = id === currentFocusId;
     const isNeighbour = Boolean(currentHighlightId && currentNeighbours.has(id));
     const isSubdued = Boolean(currentHighlightId && !isFocus && !isNeighbour);
-    const isHovered = hoveredIdRef.current === id;
-    const isDragged = dragCue.current?.id === id && dragCue.current.amount > 0;
+    const dragAmount = dragCue.current?.id === id ? Math.max(0, dragCue.current.amount) : 0;
     applyNodeMaterialState(entry.materialEntry, entry.node.type, {
       isFocus,
       isNeighbour,
       isSubdued,
-      isHovered,
-      isDragged,
+      hoverAmount: entry.hoverAmount,
+      dragAmount,
+      sympathyAmount: sympathyFor(id),
     });
-  }, []);
+  }, [sympathyFor]);
+
+  const poseNodeOrbit = useCallback((entry: SceneNodeEntry<N>, time: number) => {
+    const [axialX, axialY, axialZ] = entry.axialEuler;
+    const [orbitX, orbitY, orbitZ] = entry.baseOrbitEuler;
+    const momentum = sceneOrbitMomentum.current;
+    const breath = reducedMotionRef.current ? 0 : Math.sin(time * 0.42 + entry.motionPhase) * 0.042;
+    const dragAmount = dragCue.current?.id === entry.node.id ? Math.max(0, dragCue.current.amount) : 0;
+    const sympathy = sympathyFor(entry.node.id);
+    const tiltBoost = entry.hoverAmount * 0.14 + dragAmount * 0.28 + sympathy * 0.1;
+
+    // Subtle axial banking during drag and camera orbit keeps the ceramic sphere grounded & sculptural.
+    entry.sphereMesh.rotation.set(
+      axialX + breath * 0.35 + entry.dragBankY * 0.55 + momentum.pitch * 0.35,
+      axialY + (reducedMotionRef.current ? 0 : Math.sin(time * 0.28 + entry.motionPhase) * 0.055) + entry.dragBankX * 0.65 + momentum.yaw * 0.4,
+      axialZ - entry.dragBankX * 0.28,
+    );
+    // Hairline orbital ring carries live gyroscopic precession from both camera rotation and node drag.
+    entry.orbitGroup.rotation.set(
+      orbitX + tiltBoost + breath + entry.dragBankY * 0.9 + momentum.pitch * 1.15,
+      orbitY + entry.spin + momentum.yaw * 0.85,
+      orbitZ - entry.dragBankX * 0.75,
+    );
+  }, [sympathyFor]);
 
   const applyNodeScale = useCallback((id: string) => {
     const entry = nodeObjects.current.get(id);
     if (!entry) return;
-    const dragAmount = dragCue.current?.id === id ? dragCue.current.amount : 0;
-    const isHovered = hoveredIdRef.current === id;
+    const dragAmount = dragCue.current?.id === id ? Math.max(0, dragCue.current.amount) : 0;
+    const sympathy = sympathyFor(id);
     const isFocus = id === focusIdRef.current;
-    const focusBoost = isFocus ? 1.15 : 1;
-    const scaleFactor = focusBoost * (1 + 0.16 * dragAmount) * (isHovered && dragAmount === 0 ? 1.08 : 1);
-    const radius = entry.baseRadius * scaleFactor;
+    const focusBoost = isFocus ? 1.12 : 1;
+    const hoverScale = 1 + 0.065 * entry.hoverAmount;
+    const dragScale = 1 + 0.14 * dragAmount;
+    const sympathyScale = 1 + 0.035 * sympathy;
+    const radius = entry.baseRadius * entry.entranceScale * focusBoost * dragScale * hoverScale * sympathyScale;
+
     // Keep visualGroup at unit scale (1,1,1) and zero rotation so DragControls preserves exact 1:1 pointer translation on sphereMesh.
     entry.sphereMesh.scale.setScalar(radius);
     entry.hardwareGroup.scale.setScalar(radius);
-    const [rx, ry, rz] = entry.baseOrbitEuler;
-    const tiltBoost = (isHovered ? 0.14 : 0) + dragAmount * 0.22;
-    entry.orbitGroup.rotation.set(rx + tiltBoost, ry + tiltBoost * 0.8, rz);
-  }, []);
+
+    // Tactile orbital ring expansion & shadow lift during hover/drag.
+    const ringExpand = 1 + 0.055 * entry.hoverAmount + 0.14 * dragAmount + 0.045 * sympathy;
+    entry.orbitGroup.scale.setScalar(ringExpand);
+    const haloSize = 2.32 + 0.16 * entry.hoverAmount + 0.42 * dragAmount;
+    entry.haloSprite.scale.set(haloSize, haloSize, 1);
+    entry.haloSprite.position.set(-0.06 - 0.05 * dragAmount, -0.1 - 0.08 * dragAmount, -0.44);
+
+    poseNodeOrbit(entry, 0);
+  }, [poseNodeOrbit, sympathyFor]);
 
   const createNode = useCallback((node: N) => {
     const group = new Group();
@@ -411,88 +583,54 @@ export default function Scene<N extends Node, E extends Edge>({
 
     const seed = hashString(node.id);
     const seedB = (seed * 1.6180339) % 1;
-    const axialX = 0.26 + (seed - 0.5) * 0.22;
-    const axialY = (seedB - 0.5) * 1.1;
-    const axialZ = -0.18 + (seed - 0.5) * 0.24;
+    const axialEuler: [number, number, number] = [
+      0.24 + (seed - 0.5) * 0.18,
+      (seedB - 0.5) * 0.9,
+      -0.16 + (seed - 0.5) * 0.2,
+    ];
 
     const materialEntry = createNodeMaterials(node.type, surfaceTextures);
 
-    // 1. Primary sculpted PBR sphere (sole raycast & DragControls hit target).
+    // 1. Sculpted satin-porcelain sphere (sole raycast & DragControls hit target).
     const sphereMesh = new Mesh(sharedGeometries.sphere, materialEntry.sphereMaterial);
-    sphereMesh.rotation.set(axialX, axialY, axialZ);
+    sphereMesh.rotation.set(axialEuler[0], axialEuler[1], axialEuler[2]);
     visualGroup.add(sphereMesh);
 
-    // 2. Soft directional ambient-occlusion / floating neumorphic drop-shadow aura.
+    // 2. Soft grounding shadow halo.
     const haloSprite = new Sprite(materialEntry.haloMaterial);
-    haloSprite.position.set(-0.12, -0.16, -0.46);
-    haloSprite.scale.set(2.58, 2.58, 1);
+    haloSprite.position.set(-0.06, -0.1, -0.44);
+    haloSprite.scale.set(2.32, 2.32, 1);
     haloSprite.renderOrder = 0;
     haloSprite.raycast = noopRaycast;
     hardwareGroup.add(haloSprite);
 
-    // 3. Dual-hemisphere optical glass Fresnel mantle & grazing shadow contour.
+    // 3. Hairline Fresnel optical rim.
     const rimMesh = new Mesh(sharedGeometries.rim, materialEntry.rimMaterial);
-    rimMesh.scale.setScalar(1.036);
+    rimMesh.scale.setScalar(1.024);
     rimMesh.renderOrder = 1;
     rimMesh.raycast = noopRaycast;
     hardwareGroup.add(rimMesh);
 
-    // 4. Flush machined equatorial bezel collar seated along the sphere's sculpted equator.
-    const collarAnchor = new Group();
-    collarAnchor.rotation.set(axialX, axialY, axialZ);
-    const collarMesh = new Mesh(sharedGeometries.collar, materialEntry.ringMaterial);
-    collarMesh.rotation.x = Math.PI / 2;
-    collarMesh.raycast = noopRaycast;
-    collarAnchor.add(collarMesh);
-
-    if (node.type === "tag") {
-      // Polar jewel cap studs for tag orbs.
-      for (const sign of [-1, 1]) {
-        const polarStud = new Mesh(sharedGeometries.bead, materialEntry.ringMaterial);
-        polarStud.position.set(0, sign * 1.015, 0);
-        polarStud.scale.setScalar(0.86);
-        polarStud.raycast = noopRaycast;
-        collarAnchor.add(polarStud);
-      }
-    } else if (node.type === "entity") {
-      // Orthogonal meridian gimbal band for entity orbs.
-      const meridianMesh = new Mesh(sharedGeometries.collar, materialEntry.ringMaterial);
-      meridianMesh.rotation.y = Math.PI / 2;
-      meridianMesh.raycast = noopRaycast;
-      collarAnchor.add(meridianMesh);
-    }
-    hardwareGroup.add(collarAnchor);
-
-    // 5. Inclined 3D gyroscopic orbital ring with twin satellite micro-spheres.
+    // 4. Single minimalist inclined platinum-titanium orbital hairline + pearl satellite dot.
     const orbitGroup = new Group();
     const baseOrbitEuler: [number, number, number] = [
-      0.92 + (seed - 0.5) * 0.34,
-      0.28 + (seedB - 0.5) * 0.52,
-      -0.36 + (seed - 0.5) * 0.32,
+      0.92 + (seed - 0.5) * 0.26,
+      0.28 + (seedB - 0.5) * 0.42,
+      -0.32 + (seed - 0.5) * 0.24,
     ];
     orbitGroup.rotation.set(baseOrbitEuler[0], baseOrbitEuler[1], baseOrbitEuler[2]);
 
     const outerRingMesh = new Mesh(sharedGeometries.outerRing, materialEntry.ringMaterial);
+    outerRingMesh.renderOrder = -1;
     outerRingMesh.raycast = noopRaycast;
     orbitGroup.add(outerRingMesh);
 
     const phaseAngle = seed * Math.PI * 2;
-    for (const offsetAngle of [0, Math.PI]) {
-      const theta = phaseAngle + offsetAngle;
-      const beadMesh = new Mesh(sharedGeometries.bead, materialEntry.ringMaterial);
-      beadMesh.position.set(Math.cos(theta) * 1.19, Math.sin(theta) * 1.19, 0);
-      beadMesh.raycast = noopRaycast;
-      orbitGroup.add(beadMesh);
-    }
-
-    if (node.type === "folder") {
-      // Secondary crossed structural gimbal arc for folder hubs.
-      const crossRing = new Mesh(sharedGeometries.outerRing, materialEntry.ringMaterial);
-      crossRing.scale.setScalar(0.955);
-      crossRing.rotation.set(Math.PI / 2.4, 0.42, 0);
-      crossRing.raycast = noopRaycast;
-      orbitGroup.add(crossRing);
-    }
+    const beadMesh = new Mesh(sharedGeometries.bead, materialEntry.beadMaterial);
+    beadMesh.position.set(Math.cos(phaseAngle) * 1.24, Math.sin(phaseAngle) * 1.24, 0);
+    beadMesh.renderOrder = -1;
+    beadMesh.raycast = noopRaycast;
+    orbitGroup.add(beadMesh);
 
     hardwareGroup.add(orbitGroup);
     visualGroup.add(hardwareGroup);
@@ -503,17 +641,28 @@ export default function Scene<N extends Node, E extends Edge>({
     group.add(visualGroup);
     group.add(caption.sprite);
 
-    nodeObjects.current.set(node.id, {
+    const entry: SceneNodeEntry<N> = {
       node,
       group,
       visualGroup,
       sphereMesh,
       hardwareGroup,
       orbitGroup,
+      haloSprite,
+      axialEuler,
       baseOrbitEuler,
+      motionPhase: phaseAngle,
+      spinSpeed: 0.075 + seedB * 0.048,
+      spin: 0,
+      hoverAmount: 0,
+      entranceScale: 1,
+      dragBankX: 0,
+      dragBankY: 0,
+      dragSpinBoost: 0,
       materialEntry,
       baseRadius,
-    });
+    };
+    nodeObjects.current.set(node.id, entry);
     syncNodeVisual(node.id);
     applyNodeScale(node.id);
     return group;
@@ -529,7 +678,12 @@ export default function Scene<N extends Node, E extends Edge>({
   useLayoutEffect(() => {
     const active = new Set(data.nodes.map(node => node.id));
     for (const id of captions.current.keys()) if (!active.has(id)) captions.current.delete(id);
-    for (const id of nodeObjects.current.keys()) if (!active.has(id)) nodeObjects.current.delete(id);
+    for (const [id, entry] of nodeObjects.current.entries()) {
+      if (!active.has(id)) {
+        entry.hoverTween?.kill();
+        nodeObjects.current.delete(id);
+      }
+    }
     if (hoveredIdRef.current && !active.has(hoveredIdRef.current)) hoveredIdRef.current = undefined;
 
     const activeEdges = new Set(data.links.map(edge => edge.id));
@@ -544,6 +698,39 @@ export default function Scene<N extends Node, E extends Edge>({
     }
     for (const { edge, object } of linkObjects.current.values()) emphasizeLink(edge, object.material, highlightId);
   }, [applyNodeScale, data, focusId, highlightId, neighbourIds, syncNodeVisual]);
+
+  // Subtle center-outward studio entrance animation when graph dataset loads (respects reducedMotion).
+  useEffect(() => {
+    entranceTween.current?.kill();
+    const entries = Array.from(nodeObjects.current.values());
+    if (!entries.length) return;
+    if (reducedMotion || !visible) {
+      for (const entry of entries) {
+        entry.entranceScale = 1;
+        applyNodeScale(entry.node.id);
+      }
+      return;
+    }
+    for (const entry of entries) {
+      entry.entranceScale = 0.72;
+      applyNodeScale(entry.node.id);
+    }
+    const sorted = entries.sort((a, b) => {
+      const da = Math.hypot(a.node.x ?? 0, a.node.y ?? 0, a.node.z ?? 0);
+      const db = Math.hypot(b.node.x ?? 0, b.node.y ?? 0, b.node.z ?? 0);
+      return da - db;
+    });
+    entranceTween.current = gsap.to(sorted, {
+      entranceScale: 1,
+      duration: 0.46,
+      ease: "back.out(1.35)",
+      stagger: { amount: Math.min(0.26, sorted.length * 0.012), from: "start" },
+      onUpdate: () => {
+        for (const entry of sorted) applyNodeScale(entry.node.id);
+      },
+    });
+    return () => { entranceTween.current?.kill(); };
+  }, [applyNodeScale, data, reducedMotion, visible]);
 
   const scheduleCaptions = useCallback(() => {
     if (!visible || scheduledFrame.current !== undefined) return;
@@ -613,7 +800,7 @@ export default function Scene<N extends Node, E extends Edge>({
           return bounds.left >= 0 && bounds.right <= width && bounds.top >= 0 && bounds.bottom <= height &&
             !occupied.some(other => intersects(bounds, other)) &&
             !sphereDiscs.some(other => other.id !== node.id && intersects(bounds, other.bounds));
-        }) || (!dense || node.id === focusId ? below : undefined);
+        }) || (node.id === focusId || (!dense && width >= 540) ? below : undefined);
         sprite.visible = Boolean(position);
         if (sprite.visible && position) {
           sprite.center.set(-position.x / caption.width, 1 + position.y / caption.height);
@@ -630,6 +817,10 @@ export default function Scene<N extends Node, E extends Edge>({
   const paintDrag = useCallback((cue: DragCue<E>) => {
     applyNodeScale(cue.id);
     syncNodeVisual(cue.id);
+    for (const neighbourId of cue.neighbourIds) {
+      applyNodeScale(neighbourId);
+      syncNodeVisual(neighbourId);
+    }
     for (const { edge, object } of cue.links) emphasizeLink(edge, object.material, emphasizedId.current, cue.amount);
   }, [applyNodeScale, syncNodeVisual]);
 
@@ -640,25 +831,49 @@ export default function Scene<N extends Node, E extends Edge>({
       paintDrag(cue);
       return;
     }
-    dragTween.current = gsap.to(cue, { amount, duration: amount ? .16 : .22, ease: "power2.out", onUpdate: () => paintDrag(cue) });
+    dragTween.current = gsap.to(cue, {
+      amount,
+      duration: amount ? 0.22 : 0.56,
+      ease: amount ? "back.out(1.6)" : "expo.out",
+      onUpdate: () => paintDrag(cue),
+    });
   }, [paintDrag, reducedMotion]);
+
+  const tweenHover = useCallback((id: string, target: number) => {
+    const entry = nodeObjects.current.get(id);
+    if (!entry) return;
+    entry.hoverTween?.kill();
+    if (reducedMotion) {
+      entry.hoverAmount = target;
+      syncNodeVisual(id);
+      applyNodeScale(id);
+      return;
+    }
+    entry.hoverTween = gsap.to(entry, {
+      hoverAmount: target,
+      duration: target ? 0.22 : 0.34,
+      ease: target ? "power2.out" : "power3.out",
+      onUpdate: () => {
+        syncNodeVisual(id);
+        applyNodeScale(id);
+      },
+    });
+  }, [applyNodeScale, reducedMotion, syncNodeVisual]);
 
   const handleNodeHover = useCallback((node: N | null) => {
     const nextId = node?.id;
     const prevId = hoveredIdRef.current;
     if (nextId === prevId) return;
     hoveredIdRef.current = nextId;
-    if (prevId) {
-      syncNodeVisual(prevId);
-      applyNodeScale(prevId);
-    }
-    if (nextId) {
-      syncNodeVisual(nextId);
-      applyNodeScale(nextId);
-    }
-  }, [applyNodeScale, syncNodeVisual]);
+    if (prevId) tweenHover(prevId, 0);
+    if (nextId) tweenHover(nextId, 1);
+  }, [tweenHover]);
 
   const dragNode = useCallback((node: N) => {
+    const nx = node.x ?? 0;
+    const ny = node.y ?? 0;
+    const nz = node.z ?? 0;
+
     if (!draggingNode.current) {
       draggingNode.current = true;
       if (dragCue.current) {
@@ -666,10 +881,45 @@ export default function Scene<N extends Node, E extends Edge>({
         dragCue.current.amount = 0;
         paintDrag(dragCue.current);
       }
-      const links = Array.from(linkObjects.current.values()).filter(({ edge }) => endpointId(edge.source) === node.id || endpointId(edge.target) === node.id);
-      dragCue.current = { id: node.id, amount: 0, links };
+      const links = Array.from(linkObjects.current.values()).filter(
+        ({ edge }) => endpointId(edge.source) === node.id || endpointId(edge.target) === node.id,
+      );
+      const connected = new Set<string>();
+      for (const { edge } of links) {
+        const s = endpointId(edge.source);
+        const t = endpointId(edge.target);
+        if (s !== node.id) connected.add(s);
+        if (t !== node.id) connected.add(t);
+      }
+      dragCue.current = {
+        id: node.id,
+        amount: 0,
+        links,
+        neighbourIds: Array.from(connected),
+        lastX: nx,
+        lastY: ny,
+        lastZ: nz,
+      };
       animateDrag(dragCue.current, 1);
+    } else if (dragCue.current && !reducedMotionRef.current) {
+      // Velocity-driven gyroscopic banking & spin momentum while dragging a sphere.
+      const dx = nx - dragCue.current.lastX;
+      const dy = ny - dragCue.current.lastY;
+      const dz = nz - dragCue.current.lastZ;
+      dragCue.current.lastX = nx;
+      dragCue.current.lastY = ny;
+      dragCue.current.lastZ = nz;
+
+      const entry = nodeObjects.current.get(node.id);
+      if (entry) {
+        const clamp = (v: number, limit: number) => Math.max(-limit, Math.min(limit, v));
+        entry.dragBankX = clamp(entry.dragBankX * 0.72 + dx * 0.032, 0.45);
+        entry.dragBankY = clamp(entry.dragBankY * 0.72 - dy * 0.032, 0.45);
+        const speed = Math.hypot(dx, dy, dz);
+        entry.dragSpinBoost = Math.min(2.6, entry.dragSpinBoost * 0.8 + speed * 0.07);
+      }
     }
+
     for (const { edge, object } of dragCue.current?.links ?? []) {
       if (positioned(edge.source) && positioned(edge.target)) positionLink(object, { start: edge.source, end: edge.target });
     }
@@ -714,7 +964,6 @@ export default function Scene<N extends Node, E extends Edge>({
         }
         instance.d3ReheatSimulation();
       }
-      // Framing changes the camera only, so drag, zoom and orbit don't re-layout the volume.
       const { position, center } = fitVolume(data.nodes, width, height, camera, !hasPerspective.current);
       transitionCamera(position, center, durationMs);
       hasPerspective.current = true;
@@ -726,14 +975,14 @@ export default function Scene<N extends Node, E extends Edge>({
   }, [fitWithDuration]);
 
   const handleFitView = useCallback(() => {
-    fitWithDuration(reducedMotion ? 0 : 200);
+    fitWithDuration(reducedMotion ? 0 : 280);
   }, [fitWithDuration, reducedMotion]);
 
   const handleResetView = useCallback(() => {
     const instance = graph.current;
     if (!instance || !visible || width <= 0 || height <= 0) return;
     hasPerspective.current = false;
-    fitWithDuration(reducedMotion ? 0 : 200, true);
+    fitWithDuration(reducedMotion ? 0 : 320, true);
   }, [fitWithDuration, height, reducedMotion, visible, width]);
 
   const zoomBy = useCallback((factor: number) => {
@@ -746,7 +995,7 @@ export default function Scene<N extends Node, E extends Edge>({
     const currentDistance = Math.max(1, offset.length());
     const nextDistance = Math.max(minZoomDistance, Math.min(maxZoomDistance, currentDistance * factor));
     offset.normalize().multiplyScalar(nextDistance);
-    transitionCamera(target.clone().add(offset), target, reducedMotion ? 0 : 200);
+    transitionCamera(target.clone().add(offset), target, reducedMotion ? 0 : 240);
   }, [reducedMotion, transitionCamera, visible]);
 
   useEffect(() => {
@@ -758,7 +1007,7 @@ export default function Scene<N extends Node, E extends Edge>({
     ensureStudioLens(camera);
 
     renderer.toneMapping = ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMappingExposure = 1.09;
     renderer.outputColorSpace = SRGBColorSpace;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 
@@ -789,9 +1038,12 @@ export default function Scene<N extends Node, E extends Edge>({
       window.clearTimeout(captionTimer.current);
       captionTimer.current = undefined;
     }
+    entranceTween.current?.kill();
     for (const entry of nodeObjects.current.values()) {
+      entry.hoverTween?.kill();
       entry.materialEntry.sphereMaterial.dispose();
       entry.materialEntry.ringMaterial.dispose();
+      entry.materialEntry.beadMaterial.dispose();
       entry.materialEntry.rimMaterial.dispose();
       entry.materialEntry.haloMaterial.dispose();
     }
@@ -810,7 +1062,6 @@ export default function Scene<N extends Node, E extends Edge>({
     BufferGeometry.prototype.dispose.call(sharedGeometries.sphere);
     BufferGeometry.prototype.dispose.call(sharedGeometries.rim);
     BufferGeometry.prototype.dispose.call(sharedGeometries.outerRing);
-    BufferGeometry.prototype.dispose.call(sharedGeometries.collar);
     BufferGeometry.prototype.dispose.call(sharedGeometries.bead);
   }, [sharedGeometries, surfaceTextures]);
 
@@ -825,25 +1076,24 @@ export default function Scene<N extends Node, E extends Edge>({
     controls.enableRotate = true;
     controls.enableZoom = true;
     controls.enablePan = true;
-    // 轻量惯性让松手后的旋转自然收束；减少动态效果时保持即时停止。
+    // Smooth studio inertia when full motion is active; instant stop under reduced motion.
     controls.enableDamping = !reducedMotion;
     controls.dampingFactor = orbitDamping;
     controls.zoomToCursor = true;
-    controls.rotateSpeed = .88;
+    controls.rotateSpeed = 0.88;
     controls.zoomSpeed = 1.05;
-    controls.panSpeed = .85;
+    controls.panSpeed = 0.85;
     controls.minDistance = minZoomDistance;
     controls.maxDistance = maxZoomDistance;
-    controls.minPolarAngle = .12;
-    controls.maxPolarAngle = Math.PI - .12;
+    controls.minPolarAngle = 0.12;
+    controls.maxPolarAngle = Math.PI - 0.12;
 
-    // OrbitControls 按帧衰减，刷新率越高惯性越短。这里按实际帧间隔归一化到 60fps，
-    // 让 60、120Hz 和低帧率设备上的收束时长保持一致。
+    // Frame-rate independent damping normalization across 60Hz/120Hz displays.
     let last = performance.now();
     let frame = 0;
     const syncDamping = () => {
       const now = performance.now();
-      const frames = Math.min(6, Math.max(.2, (now - last) / (1000 / 60)));
+      const frames = Math.min(6, Math.max(0.2, (now - last) / (1000 / 60)));
       last = now;
       controls.dampingFactor = reducedMotion ? orbitDamping : 1 - Math.pow(1 - orbitDamping, frames);
       frame = requestAnimationFrame(syncDamping);
@@ -865,6 +1115,86 @@ export default function Scene<N extends Node, E extends Edge>({
   useEffect(() => {
     scheduleCaptions();
   }, [scheduleCaptions]);
+
+  // Unified gyroscopic motion loop: couples camera orbit velocity + node drag momentum
+  // to orbital ring precession, spin speed, and subtle porcelain breathing.
+  useEffect(() => {
+    if (!visible || reducedMotion) {
+      sceneOrbitMomentum.current = { yaw: 0, pitch: 0, speed: 0 };
+      return;
+    }
+    let frame = 0;
+    let last = performance.now();
+    let time = 0;
+    let prevAzimuth: number | null = null;
+    let prevPolar: number | null = null;
+    const camOffset = new Vector3();
+
+    const tick = (now: number) => {
+      const delta = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
+      last = now;
+      time += delta;
+
+      // Sample live camera orbit angular velocity so sphere rings respond gyroscopically when turning the graph.
+      const instance = graph.current;
+      const momentum = sceneOrbitMomentum.current;
+      const decay = Math.exp(-delta * 6.2);
+      if (instance) {
+        const camera = instance.camera() as PerspectiveCamera | undefined;
+        const controls = instance.controls() as ViewControls | undefined;
+        if (camera && controls) {
+          camOffset.copy(camera.position).sub(controls.target);
+          const dist = Math.max(1, camOffset.length());
+          const azimuth = Math.atan2(camOffset.x, camOffset.z);
+          const polar = Math.acos(Math.max(-1, Math.min(1, camOffset.y / dist)));
+          if (prevAzimuth !== null && prevPolar !== null) {
+            let dAz = azimuth - prevAzimuth;
+            if (dAz > Math.PI) dAz -= Math.PI * 2;
+            if (dAz < -Math.PI) dAz += Math.PI * 2;
+            const dPol = polar - prevPolar;
+            const clamp = (v: number, lim: number) => Math.max(-lim, Math.min(lim, v));
+            momentum.yaw = clamp(momentum.yaw * decay + dAz * 2.4, 0.36);
+            momentum.pitch = clamp(momentum.pitch * decay + dPol * 2.4, 0.32);
+            momentum.speed = Math.min(1.6, momentum.speed * decay + Math.hypot(dAz, dPol) * 7.5);
+          }
+          prevAzimuth = azimuth;
+          prevPolar = polar;
+        }
+      } else {
+        momentum.yaw *= decay;
+        momentum.pitch *= decay;
+        momentum.speed *= decay;
+      }
+
+      const bankDecay = Math.exp(-delta * 7.5);
+      const boostDecay = Math.exp(-delta * 3.8);
+
+      for (const entry of nodeObjects.current.values()) {
+        const dragAmount = dragCue.current?.id === entry.node.id ? Math.max(0, dragCue.current.amount) : 0;
+        const sympathy = sympathyFor(entry.node.id);
+
+        if (!draggingNode.current || dragCue.current?.id !== entry.node.id) {
+          entry.dragBankX *= bankDecay;
+          entry.dragBankY *= bankDecay;
+          entry.dragSpinBoost *= boostDecay;
+        }
+
+        const speedMultiplier =
+          1 +
+          entry.hoverAmount * 1.9 +
+          dragAmount * 7.2 +
+          entry.dragSpinBoost * 3.5 +
+          sympathy * 2.6 +
+          momentum.speed * 5.2;
+
+        entry.spin += delta * entry.spinSpeed * speedMultiplier;
+        poseNodeOrbit(entry, time);
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [poseNodeOrbit, reducedMotion, sympathyFor, visible]);
 
   useEffect(() => {
     fit();
@@ -897,7 +1227,7 @@ export default function Scene<N extends Node, E extends Edge>({
     height={height}
     enableNavigationControls
     showNavInfo={false}
-    backgroundColor="#e0e5ec"
+    backgroundColor="rgba(0,0,0,0)"
     nodeLabel={node => node.title.replace(/[<>&]/g, "")}
     nodeThreeObject={createNode}
     nodeThreeObjectExtend={false}

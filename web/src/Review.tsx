@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { api, type List, type Note, type Session, type Workspace, formatDate, noteHref, useResource, withQuery } from "./api";
 import { Badge, Empty, ErrorBox, Field, Loading, Modal, Notice, Page, Row, Segmented, submit, useAction } from "./ui";
 import { Markdown } from "./markdown";
-import { gsap, MotionPreference, useGSAP } from "./motion";
+import { gsap, MOTION_EASE, MotionPreference, useGSAP } from "./motion";
 
 type Props = { workspace: Workspace; session: Session };
 type Card = { id: string; note_id?: string; title?: string; note_title?: string; question: string; answer: string; version_id?: string; current_version_id?: string; due_at?: string; enabled: boolean; source_changed?: boolean; history?: Array<{ id: string; rating: number; created_at?: string; reviewed_at?: string; due_at?: string }> };
@@ -54,10 +54,14 @@ export function ReviewSession({ workspace }: Props) {
   const revealButton = useRef<HTMLButtonElement>(null);
   const reduced = useContext(MotionPreference);
   useGSAP(() => {
+    if (reduced || !studyCard.current) return;
+    gsap.from(studyCard.current, { y: 10, opacity: 0.65, duration: 0.3, ease: MOTION_EASE.out, clearProps: "transform,opacity" });
+  }, { scope: studyCard, dependencies: [current?.id, reduced], revertOnUpdate: true });
+  useGSAP(() => {
     if (!answer || reduced || !revealedAnswer.current) return;
-    gsap.timeline({ defaults: { ease: "power2.out", clearProps: "transform,opacity" } })
-      .from(revealedAnswer.current, { y: 7, opacity: .75, duration: .28 }, 0)
-      .from(".ratings .button", { y: 4, opacity: .72, duration: .22, stagger: .045 }, .1);
+    gsap.timeline({ defaults: { ease: MOTION_EASE.out, clearProps: "transform,opacity" } })
+      .from(revealedAnswer.current, { y: 9, opacity: 0, duration: .3 }, 0)
+      .from(".ratings .button", { y: 6, scale: .96, opacity: 0, duration: .24, ease: MOTION_EASE.spring, stagger: .045 }, .08);
   }, { scope: studyCard, dependencies: [answer, current?.id, reduced], revertOnUpdate: true });
   useEffect(() => {
     if (answer) revealedAnswer.current?.focus({ preventScroll: true });

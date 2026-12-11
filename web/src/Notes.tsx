@@ -1,15 +1,12 @@
 import { ArrowDownRight, Archive, BookOpen, ChevronDown, ChevronRight, Clock3, FileText, Folder as FolderIcon, GitFork, Link2, ListTodo, Pencil, Plus, Search, Upload } from "lucide-react";
 import { diffLines } from "diff";
-import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useBlocker, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError, api, type Chunk, errorMessage, type Folder, formatDate, labelOf, type List, type Note, noteHref, type Project, type Session, splitTags, type Task, useResource, type Version, withQuery, type Workspace } from "./api";
 import { Badge, CopyButton, Empty, ErrorBox, Field, Loading, Modal, Notice, Page, Row, Segmented, submit, Tags, useAction } from "./ui";
 import { Markdown } from "./markdown";
-import { gsap, useGSAP } from "./motion";
+import { gsap, ScrollTrigger, useGSAP, useStaggerReveal } from "./motion";
 import "./content-workbench.css";
-
-gsap.registerPlugin(ScrollTrigger);
 
 type Props = { workspace: Workspace; session: Session };
 const parts = () => window.location.pathname.split("/").filter(Boolean);
@@ -52,6 +49,7 @@ export function Library({ workspace }: Props) {
   const [bulk, setBulk] = useState("");
   const [bulkValue, setBulkValue] = useState("");
   const action = useAction();
+  const rowsRef = useRef<HTMLDivElement>(null);
   const folder = params.get("folder") || "";
   const tag = params.get("tag") || "";
   const archived = params.get("archived") === "true";
@@ -95,6 +93,7 @@ export function Library({ workspace }: Props) {
   const folderTitle = trail.length ? catalogName(trail[trail.length - 1]) : "全部笔记";
   const tags = folders.data?.tags || [];
   const actionLink = withQuery("/notes/new", { folder });
+  useStaggerReveal(rowsRef, ".selectable-row", [pageScope, list.length], { y: 7, stagger: 0.022, duration: 0.28 });
   useEffect(() => {
     const timer = window.setTimeout(() => setQuery(queryInput.trim()), 180);
     return () => window.clearTimeout(timer);
@@ -168,7 +167,7 @@ export function Library({ workspace }: Props) {
         {!!marked.length && <div className="filter-toolbar bulk-bar"><strong>选中 {marked.length} 条</strong><button className="button small" onClick={() => { setBulkValue(""); setBulk("move"); }}>移动</button><button className="button small" onClick={() => { setBulkValue(""); setBulk("tag"); }}>加标签</button><button className="button small" onClick={() => setBulk("archive")}>归档</button><button className="link-button" onClick={() => setMarked([])}>取消选择</button></div>}
         {notes.loading && <Loading />}{notes.error && <ErrorBox message={notes.error} retry={() => setRevision(value => value + 1)} />}
         {!notes.loading && !notes.error && !list.length && <Empty title={tag || query || params.get("type") || params.get("verification") ? "没有匹配的笔记" : archived ? "还没有归档笔记" : "这个目录还没有笔记"} action={tag || query || params.get("type") || params.get("verification") ? <button className="button" onClick={() => { setParams(previous => { const next = new URLSearchParams(previous); ["tag", "type", "verification"].forEach(key => next.delete(key)); return next; }); setQueryInput(""); setQuery(""); }}>清除筛选</button> : <Link className="button primary" to={actionLink}>新建笔记</Link>} />}
-        <div className="rows content-rows">{list.map(note => {
+        <div className="rows content-rows" ref={rowsRef}>{list.map(note => {
           const notePath = folderTrail(folderById, note.folder_id).map(catalogName).join(" / ");
           return <div className="selectable-row" key={note.id}><input type="checkbox" className="row-check" aria-label={"选择 " + note.title} checked={marked.includes(note.id)} onChange={event => setMarked(previous => event.target.checked ? [...previous, note.id] : previous.filter(id => id !== note.id))} /><Row to={noteHref(note.id)} title={note.title} icon={<FileText size={17} />} subtitle={<>{notePath && note.folder_id !== folder && <span className="library-note-path">{notePath}</span>}<span className="library-summary">{note.summary || slim(note.body_md)}</span><Tags tags={note.tags} /></>} meta={<><Badge value={note.verification_status} /><span>{formatDate(note.updated_at)}</span></>} /></div>;
         })}</div>

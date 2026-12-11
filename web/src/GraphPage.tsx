@@ -1,13 +1,10 @@
-import { useGSAP } from "@gsap/react";
-import gsap from "gsap";
 import { ArrowDownRight, ArrowUpRight, Box, Circle, FileText, Folder, GitFork, Network, Search, Tag, Waypoints, X } from "lucide-react";
 import { Component, lazy, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { labelOf, noteHref, useResource, withQuery, type List, type Note, type Workspace } from "./api";
+import { gsap, MOTION_EASE, useCountUp, useGSAP } from "./motion";
 import { Badge, Empty, ErrorBox, Loading, Notice, Row, Segmented, Tags } from "./ui";
 import "./graph-workbench.css";
-
-gsap.registerPlugin(useGSAP);
 
 type Node = { id: string; type: string; title: string; label?: string; workspace_id: string; note_id?: string; summary?: string; degree: number; verification_status?: string; tags?: string[]; folder_id?: string; source_type?: string; evidence?: Array<{ note_id: string; version_id?: string; chunk_id?: string; title?: string }>; x?: number; y?: number; z?: number };
 type Edge = { id: string; source: string | Node; target: string | Node; type: string; semantic: boolean; score?: number | null; evidence?: unknown[] };
@@ -65,7 +62,11 @@ export function GraphPage({ workspace, reducedMotion }: { workspace: Workspace; 
   const section = useRef<HTMLElement>(null);
   const canvas = useRef<HTMLDivElement>(null);
   const chartFocus = useRef<HTMLButtonElement>(null);
+  const detailPanel = useRef<HTMLElement>(null);
   const detailBody = useRef<HTMLDivElement>(null);
+  const nodeCountRef = useRef<HTMLElement>(null);
+  const linkCountRef = useRef<HTMLElement>(null);
+  const semanticCountRef = useRef<HTMLElement>(null);
   const lastTrigger = useRef<HTMLElement | null>(null);
   const lastNodeClick = useRef<{ id: string; at: number; x: number; y: number }>();
   const detailsTitle = useRef<HTMLHeadingElement>(null);
@@ -101,13 +102,44 @@ export function GraphPage({ workspace, reducedMotion }: { workspace: Workspace; 
   const filtersActive = Boolean(prefs.q || (notesOnly ? relationType === "semantic" : prefs.nodeType || relationType));
   const inList = view === "list" || !!record.error;
 
+  useCountUp(nodeCountRef, chartReady ? graphData.nodes.length : null, minimalMotion);
+  useCountUp(linkCountRef, chartReady ? graphData.links.length : null, minimalMotion);
+  useCountUp(semanticCountRef, chartReady ? semanticCount : null, minimalMotion);
+
   useGSAP(() => {
     if (minimalMotion || !visible) return;
+    const tl = gsap.timeline({ defaults: { ease: MOTION_EASE.out, clearProps: "transform,opacity" } });
+    tl.from(".graph-heading", { y: 8, opacity: 0.65, duration: 0.3 }, 0)
+      .from(".graph-metric", { y: 10, opacity: 0, duration: 0.34, stagger: 0.05 }, 0.04)
+      .from(".graph-frame", { y: 12, opacity: 0.72, duration: 0.38 }, 0.08);
+  }, { scope: section, dependencies: [minimalMotion], revertOnUpdate: true });
+
+  useGSAP(() => {
+    if (minimalMotion || !visible) return;
+    if (detailPanel.current && (selected || edge)) {
+      const mobileDrawer = window.innerWidth <= 767;
+      gsap.from(detailPanel.current, {
+        x: mobileDrawer ? 0 : 18,
+        y: mobileDrawer ? 18 : 0,
+        opacity: 0,
+        duration: 0.28,
+        ease: MOTION_EASE.out,
+        clearProps: "transform,opacity",
+      });
+    }
     if (detailBody.current && (selected || edge)) {
-      gsap.from(detailBody.current, { y: 7, opacity: .68, duration: .25, ease: "power2.out", clearProps: "transform,opacity" });
+      const items = detailBody.current.querySelectorAll(":scope > *");
+      gsap.from(items, {
+        y: 8,
+        opacity: 0,
+        duration: 0.28,
+        stagger: 0.028,
+        ease: MOTION_EASE.out,
+        clearProps: "transform,opacity",
+      });
     }
     if (chartFocus.current && focusedNode) {
-      gsap.from(chartFocus.current, { x: -5, opacity: .58, duration: .23, ease: "power2.out", clearProps: "transform,opacity" });
+      gsap.from(chartFocus.current, { x: -6, opacity: 0.52, duration: 0.24, ease: MOTION_EASE.out, clearProps: "transform,opacity" });
     }
   }, { scope: section, dependencies: [selected?.id, edge?.id, focusedNode?.id, inList, minimalMotion, visible], revertOnUpdate: true });
 
@@ -210,9 +242,9 @@ export function GraphPage({ workspace, reducedMotion }: { workspace: Workspace; 
       <div className="heading-actions"><Segmented label="图谱范围" values={[["neighborhood", "邻域"], ["overview", "全库概览"]]} value={prefs.range} onChange={range => patch({ range })} />{isHome && workspace.library_root_id && <Link className="button focus-link" to={withQuery("/library", { folder: workspace.library_root_id, workspace_id: workspace.id })}>浏览 IT 知识库 <Folder size={15} /></Link>}{isHome && <Link className="button focus-link" to={withQuery("/graph", { focus_id: selected?.id || prefs.focus || focusedNode?.id, workspace_id: workspace.id })}>专注图谱 <ArrowUpRight size={15} /></Link>}</div>
     </header>
     <dl className="graph-metrics" aria-label="当前图谱计数" aria-busy={!chartReady}>
-      <div className="graph-metric"><dt><span className="graph-metric-icon" aria-hidden="true"><Network size={18} /></span>可见节点</dt><dd>{chartReady ? graphData.nodes.length : "—"}</dd></div>
-      <div className="graph-metric"><dt><span className="graph-metric-icon" aria-hidden="true"><GitFork size={18} /></span>可见关联</dt><dd>{chartReady ? graphData.links.length : "—"}</dd></div>
-      <div className="graph-metric graph-metric-semantic"><dt><span className="graph-metric-icon" aria-hidden="true"><Waypoints size={18} /></span>语义关联</dt><dd>{chartReady ? semanticCount : "—"}</dd></div>
+      <div className="graph-metric"><dt><span className="graph-metric-icon" aria-hidden="true"><Network size={17} /></span>可见节点</dt><dd ref={nodeCountRef}>{chartReady ? graphData.nodes.length : "—"}</dd></div>
+      <div className="graph-metric"><dt><span className="graph-metric-icon" aria-hidden="true"><GitFork size={17} /></span>可见关联</dt><dd ref={linkCountRef}>{chartReady ? graphData.links.length : "—"}</dd></div>
+      <div className="graph-metric graph-metric-semantic"><dt><span className="graph-metric-icon" aria-hidden="true"><Waypoints size={17} /></span>语义关联</dt><dd ref={semanticCountRef}>{chartReady ? semanticCount : "—"}</dd></div>
     </dl>
     <div className="graph-frame">
       <div className="graph-workbench">
@@ -252,7 +284,7 @@ export function GraphPage({ workspace, reducedMotion }: { workspace: Workspace; 
           </div>
         </footer>
       </div>
-      {(selected || edge) && <aside className="graph-detail" aria-label="图谱详情">
+      {(selected || edge) && <aside className="graph-detail" ref={detailPanel} aria-label="图谱详情">
         <div className="detail-top"><span className="detail-kind"><span className="graph-detail-icon">{selected ? nodeIcon(selected.type, 17) : <GitFork size={17} />}</span>{labelOf(selected?.type || (edge?.semantic ? "semantic" : "explicit"))}</span><button className="icon-button" onClick={closeDetails} aria-label="关闭详情"><X size={18} /></button></div>
         <div className="graph-detail-body" ref={detailBody}>
         {selected ? <>

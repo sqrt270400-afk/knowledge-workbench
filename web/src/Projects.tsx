@@ -1,9 +1,10 @@
 import { Activity, ArrowUpRight, BookOpen, ClipboardList, FolderKanban, ListTodo, Plus } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, formatDate, labelOf, type Incident, type List, noteHref, type Project, type Report, type Session, type Task, useResource, withQuery, type Workspace } from "./api";
 import { Badge, Empty, ErrorBox, Field, Loading, Modal, Notice, Page, Row, Segmented, submit, useAction } from "./ui";
 import { Markdown } from "./markdown";
+import { useStaggerReveal } from "./motion";
 
 type Props = { workspace: Workspace; session: Session; refresh: () => void };
 const route = () => window.location.pathname.split("/").filter(Boolean);
@@ -21,11 +22,13 @@ export function ProjectList({ refresh }: Props) {
   const items = (record.data?.items || []).filter(item => status === "active" ? !item.archived : item.archived);
   const navigate = useNavigate();
   const action = useAction();
+  const cardsRef = useRef<HTMLDivElement>(null);
+  useStaggerReveal(cardsRef, ".project-card", [status, items.length], { y: 12, stagger: 0.045 });
   return <Page title="项目" description="在专属工作区组织资料、任务和排障。" actions={<button className="button primary" onClick={() => setParams({ new: "1" })}><Plus size={16} />新建项目</button>}>
     <div className="filter-toolbar"><Segmented label="项目状态" values={[["active", "活动项目"], ["archived", "已归档"]]} value={status} onChange={setStatus} /></div>
     {record.loading && <Loading />}<ErrorBox message={record.error} retry={() => setRevision(value => value + 1)} />
     {!record.loading && !record.error && !items.length && <Empty title={status === "active" ? "还没有项目" : "没有已归档项目"} action={status === "active" && <button className="button primary" onClick={() => setParams({ new: "1" })}>创建项目</button>} />}
-    <div className="project-cards">{items.map(item => <Link className="project-card" to={projectUrl(item.id)} key={item.id}><span className="project-icon"><FolderKanban size={20} /></span><ArrowUpRight className="project-arrow" size={17} /><h2>{item.name}</h2><p>{item.goal || item.description || "尚未填写项目目标"}</p><small>{formatDate(item.updated_at)}{item.open_tasks !== undefined && " · " + item.open_tasks + " 个待办"}</small></Link>)}</div>
+    <div className="project-cards" ref={cardsRef}>{items.map(item => <Link className="project-card" to={projectUrl(item.id)} key={item.id}><span className="project-icon"><FolderKanban size={20} /></span><ArrowUpRight className="project-arrow" size={17} /><h2>{item.name}</h2><p>{item.goal || item.description || "尚未填写项目目标"}</p><small>{formatDate(item.updated_at)}{item.open_tasks !== undefined && " · " + item.open_tasks + " 个待办"}</small></Link>)}</div>
     {params.get("new") && <Modal title="新建项目" onClose={() => setParams({})}><form className="form-stack" onSubmit={submit(() => void action.run(() => api<Project>("/projects", "POST", form), result => { refresh(); navigate(projectUrl(result.id)); }))}>
       <Field label="名称"><input autoFocus required value={form.name} onChange={event => setForm({ ...form, name: event.target.value })} /></Field><Field label="简介"><textarea rows={2} value={form.description} onChange={event => setForm({ ...form, description: event.target.value })} /></Field><Field label="项目目标"><textarea rows={3} value={form.goal} onChange={event => setForm({ ...form, goal: event.target.value })} /></Field><Notice>项目将拥有独立的知识空间。</Notice><ErrorBox message={action.error} /><button className="button primary" disabled={action.busy}>创建项目</button>
     </form></Modal>}
@@ -44,8 +47,10 @@ export function ProjectPage({ workspace }: Props) {
   const record = useResource<Project>("/projects/" + id, revision);
   const navigate = useNavigate();
   const action = useAction();
+  const tabPanelRef = useRef<HTMLDivElement>(null);
   const current = record.data;
   const projectTasks = current?.tasks || [];
+  useStaggerReveal(tabPanelRef, ".goal-panel, .overview-card, .task-column, .rows > .row", [tab, current?.id], { y: 10, stagger: 0.04 });
   function refresh() { setRevision(value => value + 1); }
   function generate() { void action.run(() => api<Report>(`/projects/${id}/retrospectives`, "POST", {}), report => navigate(`/projects/${id}/retrospectives/${report.id}`)); }
   function changeTask(task: Task, next: string) { void action.run(() => api("/tasks/" + task.id, "PATCH", { status: next }), refresh); }
@@ -56,18 +61,20 @@ export function ProjectPage({ workspace }: Props) {
   return <Page title={current?.name || "项目工作区"} description={current?.description || workspace.name} back={{ to: "/projects", label: "项目" }} actions={actions}>
     {record.loading && <Loading />}<ErrorBox message={record.error || action.error} retry={record.error ? refresh : undefined} />
     {current && <><div className="tabs" role="navigation" aria-label="项目分栏">{tabs.map(([value, name]) => <Link key={value} aria-current={value === tab ? "page" : undefined} to={projectUrl(id, value)}>{name}</Link>)}</div>
+      <div ref={tabPanelRef}>
       {tab === "overview" && <div>
         <section className="goal-panel"><div className="section-label"><h2>项目目标</h2><button className="button small" onClick={() => setGoal(current.goal || "")}>编辑目标</button></div><Markdown>{current.goal || "还没有填写项目目标。"}</Markdown></section>
         <div className="overview-grid">
-          <section><div className="section-label"><h2>进行中的任务</h2><Link to={projectUrl(id, "tasks")}>全部任务</Link></div><div className="rows">{projectTasks.filter(item => item.status !== "done").slice(0, 5).map(item => <Row key={item.id} icon={<ListTodo size={17} />} to={taskLink(item)} title={item.title} meta={<Badge value={item.status} />} />)}</div>{!projectTasks.some(item => item.status !== "done") && <p className="muted">当前没有进行中的任务。</p>}</section>
-          <section><div className="section-label"><h2>最近资料</h2><Link to={projectUrl(id, "materials")}>全部资料</Link></div><div className="rows">{current.notes?.slice(0, 5).map(note => <Row key={note.id} icon={<BookOpen size={17} />} to={noteHref(note.id)} title={note.title} />)}</div>{!current.notes?.length && <p className="muted">尚未导入项目资料。</p>}</section>
-          <section><div className="section-label"><h2>近期排障</h2><Link to={projectUrl(id, "incidents")}>全部排障</Link></div><div className="rows">{current.incidents?.slice(0, 5).map(item => <Row key={item.id} icon={<Activity size={17} />} to={incidentLink(item)} title={item.title} />)}</div>{!current.incidents?.length && <p className="muted">尚未记录排障档案。</p>}</section>
+          <section className="overview-card"><div className="section-label"><h2>进行中的任务</h2><Link to={projectUrl(id, "tasks")}>全部任务</Link></div><div className="rows">{projectTasks.filter(item => item.status !== "done").slice(0, 5).map(item => <Row key={item.id} icon={<ListTodo size={17} />} to={taskLink(item)} title={item.title} meta={<Badge value={item.status} />} />)}</div>{!projectTasks.some(item => item.status !== "done") && <p className="muted">当前没有进行中的任务。</p>}</section>
+          <section className="overview-card"><div className="section-label"><h2>最近资料</h2><Link to={projectUrl(id, "materials")}>全部资料</Link></div><div className="rows">{current.notes?.slice(0, 5).map(note => <Row key={note.id} icon={<BookOpen size={17} />} to={noteHref(note.id)} title={note.title} />)}</div>{!current.notes?.length && <p className="muted">尚未导入项目资料。</p>}</section>
+          <section className="overview-card"><div className="section-label"><h2>近期排障</h2><Link to={projectUrl(id, "incidents")}>全部排障</Link></div><div className="rows">{current.incidents?.slice(0, 5).map(item => <Row key={item.id} icon={<Activity size={17} />} to={incidentLink(item)} title={item.title} />)}</div>{!current.incidents?.length && <p className="muted">尚未记录排障档案。</p>}</section>
         </div>
       </div>}
       {tab === "materials" && <><div className="filter-toolbar"><select aria-label="资料来源" value={material} onChange={event => setMaterial(event.target.value)}><option value="">全部资料</option>{[...new Set(current.notes?.map(note => note.source_type).filter((value): value is string => !!value))].map(item => <option key={item} value={item}>{labelOf(item)}</option>)}</select></div><div className="rows">{current.notes?.filter(note => !material || note.source_type === material).map(note => <Row key={note.id} to={noteHref(note.id)} title={note.title} subtitle={note.summary || labelOf(note.source_type)} meta={formatDate(note.updated_at)} />)}</div>{!current.notes?.length && <Empty title="还没有项目资料" action={<Link className="button" to="/imports">导入资料</Link>} />}</>}
       {tab === "tasks" && <div className="task-columns">{taskStates.map(([value, title]) => <section className="task-column" key={value}><h2>{title} <span className="muted">{projectTasks.filter(item => item.status === value).length}</span></h2>{projectTasks.filter(item => item.status === value).map(item => <article key={item.id} className="task-card"><Link to={taskLink(item)}><strong>{item.title}</strong><p>{item.description}</p></Link><select aria-label={"更新 " + item.title + " 的状态"} value={item.status} onChange={event => changeTask(item, event.target.value)} disabled={action.busy}>{taskStates.map(([state, name]) => <option key={state} value={state}>{name}</option>)}</select></article>)}</section>)}</div>}
       {tab === "incidents" && <><div className="filter-toolbar"><input aria-label="搜索排障档案" placeholder="搜索症状、报错和环境" value={query} onChange={event => setQuery(event.target.value)} /></div><div className="rows">{current.incidents?.filter(item => [item.title, item.symptom, item.error_text, item.environment].join(" ").toLowerCase().includes(query.toLowerCase())).map(item => <Row key={item.id} to={incidentLink(item)} icon={<Activity size={17} />} title={item.title} subtitle={item.environment || item.symptom} meta={<Badge value={item.verification_result ? "verified" : "unverified"} />} />)}</div>{!current.incidents?.length && <Empty title="还没有排障档案" />}</>}
       {tab === "retrospectives" && <div className="rows">{reports.length ? reports.map(item => <Row key={item.id} to={`/projects/${id}/retrospectives/${item.id}`} icon={<ClipboardList size={17} />} title="项目复盘" subtitle={item.summary} meta={formatDate(item.created_at)} />) : <Empty title="还没有复盘报告" body="生成报告可查看项目时间线、知识缺口和学习路线。" />}</div>}
+      </div>
     </>}
     {goal !== undefined && <Modal title="编辑项目目标" onClose={() => setGoal(undefined)}><form className="form-stack" onSubmit={submit(() => void action.run(() => api(`/projects/${id}`, "PATCH", { goal }), () => { setGoal(undefined); refresh(); }))}><Field label="项目目标"><textarea rows={5} value={goal} onChange={event => setGoal(event.target.value)} /></Field><ErrorBox message={action.error} /><button className="button primary" disabled={action.busy}>保存目标</button></form></Modal>}
     {tab === "tasks" && params.get("new") && <Modal title="新建任务" onClose={() => setParams({ tab })}><form className="form-stack" onSubmit={submit(() => void action.run(() => api<Task>(`/projects/${id}/tasks`, "POST", form), task => navigate(taskLink(task))))}><Field label="任务标题"><input required autoFocus value={form.title} onChange={event => setForm({ ...form, title: event.target.value })} /></Field><Field label="任务目标"><textarea rows={4} value={form.description} onChange={event => setForm({ ...form, description: event.target.value })} /></Field><ErrorBox message={action.error} /><button className="button primary" disabled={action.busy}>创建任务</button></form></Modal>}

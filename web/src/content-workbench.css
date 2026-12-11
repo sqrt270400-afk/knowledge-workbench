@@ -63,6 +63,10 @@
 
 .library-workbench .library-tree .tree-item {
   border-radius: var(--radius-buttons);
+  transition: box-shadow 180ms ease-out, color 180ms ease-out, background-color 180ms ease-out;
+}
+.library-workbench .library-tree .tree-item:hover:not(.selected) {
+  box-shadow: var(--shadow-hover);
 }
 
 .library-workbench .library-directory-toggle {
@@ -220,6 +224,7 @@
 
 .content-rows .row-action:hover {
   background: var(--color-base);
+  box-shadow: var(--shadow-pressed);
 }
 
 .content-rows .row-action:hover .row-text > strong {

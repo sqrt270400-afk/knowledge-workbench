@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { createBrowserRouter, Link, NavLink, Navigate, RouterProvider, useLocation, useNavigate } from "react-router-dom";
 import { api, errorMessage, formatDate, type Job, type List, type Session, type Workspace, useResource, withQuery } from "./api";
 import { Badge, Empty, ErrorBox, Field, Loading, Modal, Notice, Row, submit, useAction } from "./ui";
-import { gsap, MotionPreference, useGSAP, useReducedMotion } from "./motion";
+import { gsap, MOTION_EASE, MotionPreference, useGSAP, useReducedMotion } from "./motion";
 import "./styles.css";
 import "./workbench.css";
 import "./controls.css";
@@ -79,7 +79,7 @@ function WorkspaceRoute({ children }: { children: ReactNode }) {
   useGSAP(() => {
     if (reduced || !region.current) return;
     gsap.from(region.current, {
-      y: 7, opacity: .76, ease: "power2.out", duration: .3, clearProps: "transform,opacity",
+      y: 10, opacity: .68, ease: MOTION_EASE.out, duration: .34, clearProps: "transform,opacity",
     });
   }, { scope: region, dependencies: [reduced], revertOnUpdate: true });
   return <div ref={region} className="route-surface" data-route-motion>{children}</div>;
@@ -95,10 +95,12 @@ function Authentication({ session, onSession, setup }: { session: Session; onSes
   const reduced = useContext(MotionPreference);
   useGSAP(() => {
     if (reduced) return;
-    const entrance = gsap.timeline({ defaults: { ease: "power2.out", clearProps: "transform,opacity" } });
-    entrance.from(".auth-card", { y: 8, opacity: .72, duration: .38 }, 0)
-      .from(".auth-map-edge", { scaleX: .25, opacity: .25, duration: .44, stagger: .045 }, .05)
-      .from(".auth-map-node", { scale: .85, opacity: .4, duration: .33, stagger: .05 }, .17);
+    const entrance = gsap.timeline({ defaults: { ease: MOTION_EASE.out, clearProps: "transform,opacity" } });
+    entrance.from(".auth-header", { y: -8, opacity: 0, duration: .34 }, 0)
+      .from(".auth-card", { y: 12, opacity: 0, duration: .42 }, .04)
+      .from(".auth-map-title", { y: -6, opacity: 0, duration: .34 }, .08)
+      .from(".auth-map-edge", { scaleX: .2, opacity: 0, duration: .46, stagger: .045 }, .08)
+      .from(".auth-map-node", { scale: .82, opacity: 0, duration: .38, ease: MOTION_EASE.spring, stagger: .055 }, .18);
   }, { scope: scene, dependencies: [reduced], revertOnUpdate: true });
   const ready = useResource<Readiness>(setup && step === 2 ? "/health/ready" : null);
   const change = <K extends keyof typeof values>(key: K, value: (typeof values)[K]) => setValues(previous => ({ ...previous, [key]: value }));
@@ -171,17 +173,20 @@ function Workbench({ session, refresh, setSession }: { session: Session; refresh
   const mainRef = useRef<HTMLElement>(null);
   const shell = useRef<HTMLDivElement>(null);
   const sidebarButton = useRef<HTMLButtonElement>(null);
+  const breadcrumbRef = useRef<HTMLSpanElement>(null);
   const reduced = useContext(MotionPreference);
   useGSAP(() => {
     if (reduced || !menu) return;
-    gsap.from(".dropdown", { y: -6, opacity: .65, duration: .2, ease: "power2.out", clearProps: "transform,opacity" });
+    const tl = gsap.timeline({ defaults: { ease: MOTION_EASE.out, clearProps: "transform,opacity" } });
+    tl.from(".dropdown", { y: -8, scale: .975, opacity: 0, duration: .22 }, 0)
+      .from(".dropdown a", { y: -4, opacity: 0, duration: .2, stagger: .025 }, .04);
   }, { scope: shell, dependencies: [menu, reduced], revertOnUpdate: true });
   useGSAP(() => {
     if (reduced || !mobileOpen) return;
     const screen = gsap.matchMedia();
     screen.add("(max-width: 767px)", () => {
-      gsap.timeline({ defaults: { duration: .25, ease: "power2.out", clearProps: "transform,opacity" } })
-        .from(".sidebar", { x: -18, opacity: .65 }, 0)
+      gsap.timeline({ defaults: { duration: .26, ease: MOTION_EASE.out, clearProps: "transform,opacity" } })
+        .from(".sidebar", { x: -20, opacity: .6 }, 0)
         .from(".nav-scrim", { opacity: 0 }, 0);
     }, shell.current ?? undefined);
     return () => screen.revert();
@@ -194,6 +199,10 @@ function Workbench({ session, refresh, setSession }: { session: Session; refresh
   const counts = useResource<List<Job>>(workspace ? withQuery("/jobs", { workspace_id: workspace.id }) : null, jobRevision);
   const pending = counts.data?.items?.filter(job => ["running", "queued", "pending", "processing"].includes(job.status)).length || 0;
   const heading = pageMap.find(([pattern]) => pattern.test(location.pathname))?.[1] || "工作台";
+  useGSAP(() => {
+    if (reduced || !breadcrumbRef.current) return;
+    gsap.from(breadcrumbRef.current, { x: -6, opacity: 0.45, duration: 0.24, ease: MOTION_EASE.out, clearProps: "transform,opacity" });
+  }, { scope: shell, dependencies: [heading, reduced], revertOnUpdate: true });
   const page = routes.find(([pattern]) => pattern.test(location.pathname));
   const jobAction = useAction();
   const logout = useAction();
@@ -246,7 +255,7 @@ function Workbench({ session, refresh, setSession }: { session: Session; refresh
           <span className="desktop-toggle">{collapsed ? <PanelLeftOpen size={19} /> : <PanelLeftClose size={19} />}</span><span className="mobile-toggle"><Menu size={21} /></span>
         </button>
         <Link className="brand" to="/" aria-label="知序首页"><span className="brand-mark"><GitFork size={18} strokeWidth={2.25} /></span><strong>知序</strong></Link>
-        <span className="breadcrumb"><ChevronRight size={14} />{heading}</span>
+        <span className="breadcrumb" ref={breadcrumbRef}><ChevronRight size={14} />{heading}</span>
       </div>
       <form className="top-search input-icon" onSubmit={submit(() => navigate("/search", { state: { query: search.trim(), nonce: Date.now() } }))}>
         <Search size={16} /><input ref={toolbarInput} aria-label="全局搜索" placeholder="搜索笔记、代码或问题" value={search} onChange={event => setSearch(event.target.value)} /><kbd>Ctrl K</kbd>

@@ -4,7 +4,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api, errorMessage, formatDate, labelOf, noteHref, type Session, type Workspace, useResource, withQuery } from "./api";
 import { Badge, Empty, ErrorBox, Field, Loading, Notice, Page, Row, Segmented, submit, useAction } from "./ui";
 import { Markdown } from "./markdown";
-import { gsap, MotionPreference, useGSAP } from "./motion";
+import { gsap, MOTION_EASE, MotionPreference, useGSAP, useStaggerReveal } from "./motion";
 import "./content-workbench.css";
 
 type Props = { workspace: Workspace; session: Session };
@@ -40,7 +40,7 @@ function SearchEvidence({ result, query, placement, onDismiss }: {
   const panel = useRef<HTMLElement>(null);
   const reduced = useContext(MotionPreference);
   useGSAP(() => {
-    if (!reduced && panel.current?.offsetParent) gsap.from(panel.current, { autoAlpha: 0, x: placement === "rail" ? 7 : 0, duration: .18, ease: "power1.out", clearProps: "opacity,visibility,transform" });
+    if (!reduced && panel.current?.offsetParent) gsap.from(panel.current, { autoAlpha: 0, x: placement === "rail" ? 12 : 0, y: placement === "inline" ? 8 : 0, duration: .24, ease: MOTION_EASE.out, clearProps: "opacity,visibility,transform" });
   }, { scope: panel, dependencies: [result, reduced, placement], revertOnUpdate: true });
 
   return <aside ref={panel} className={`reader-aside evidence-rail search-evidence search-evidence-${placement}`} aria-label="来源片段">
@@ -69,7 +69,9 @@ export function SearchPage({ workspace, session }: Props) {
   const [busy, setBusy] = useState(false);
   const controller = useRef<AbortController>();
   const input = useRef<HTMLInputElement>(null);
+  const resultsRef = useRef<HTMLDivElement>(null);
   const sourceTrigger = useRef<HTMLButtonElement | null>(null);
+  useStaggerReveal(resultsRef, ".search-result", [results, submitted], { y: 8, stagger: 0.03 });
   const dismissSource = () => { setActive(undefined); sourceTrigger.current?.focus(); };
   const run = (text = query) => {
     if (!text.trim()) return;
@@ -95,7 +97,7 @@ export function SearchPage({ workspace, session }: Props) {
     </form>
     <ErrorBox message={error} retry={() => run()} />
     {busy && <Loading label="正在搜索" />}
-    {!busy && results && <div className="search-results">
+    {!busy && results && <div className="search-results" ref={resultsRef}>
       {results.warnings?.map(warning => <Notice key={warning}>{warning}</Notice>)}
       <div className={active ? "search-results-layout with-evidence" : "search-results-layout"}>
         <section className="content-paper search-index" aria-label="搜索结果">

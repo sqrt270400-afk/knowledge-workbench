@@ -1,6 +1,6 @@
 import {
   CanvasTexture, Color, DataTexture, DirectionalLight, DoubleSide, FrontSide, HemisphereLight,
-  type Light, LinearMipmapLinearFilter, LinearFilter, Mesh, MeshBasicMaterial, MeshPhysicalMaterial,
+  type Light, LinearFilter, LinearMipmapLinearFilter, Mesh, MeshBasicMaterial, MeshPhysicalMaterial,
   NoColorSpace, PlaneGeometry, PMREMGenerator, RepeatWrapping, RGBAFormat, Scene, ShaderMaterial,
   SpriteMaterial, SRGBColorSpace, type Texture, UnsignedByteType, Vector2, Vector3,
   type WebGLCubeRenderTarget, type WebGLRenderer,
@@ -16,6 +16,7 @@ export type SurfaceTextures = {
 export type NodeMaterialEntry = {
   sphereMaterial: MeshPhysicalMaterial;
   ringMaterial: MeshPhysicalMaterial;
+  beadMaterial: MeshPhysicalMaterial;
   rimMaterial: ShaderMaterial;
   haloMaterial: SpriteMaterial;
 };
@@ -24,13 +25,15 @@ export type NodeVisualState = {
   isFocus: boolean;
   isNeighbour: boolean;
   isSubdued: boolean;
-  isHovered: boolean;
-  isDragged: boolean;
+  hoverAmount: number;
+  dragAmount: number;
+  sympathyAmount: number;
 };
 
 type RestStyle = {
   color: string;
   ringColor: string;
+  beadColor: string;
   rimColor: string;
   sheenColor: string;
   roughness: number;
@@ -38,52 +41,61 @@ type RestStyle = {
   clearcoat: number;
   clearcoatRoughness: number;
   iridescence: number;
+  sheen: number;
 };
 
 const REST_STYLES: Record<string, RestStyle> = {
   note: {
-    color: "#576c87",
-    ringColor: "#bcc7d8",
-    rimColor: "#d8e6ff",
-    sheenColor: "#9ab4d8",
-    roughness: 0.21,
-    metalness: 0.22,
-    clearcoat: 0.96,
-    clearcoatRoughness: 0.055,
-    iridescence: 0.24,
+    color: "#5b6e86",
+    ringColor: "#dbe3ee",
+    beadColor: "#f3f7fd",
+    rimColor: "#eef5ff",
+    sheenColor: "#b4c4d9",
+    roughness: 0.28,
+    metalness: 0.08,
+    clearcoat: 0.84,
+    clearcoatRoughness: 0.13,
+    iridescence: 0.1,
+    sheen: 0.22,
   },
   tag: {
-    color: "#4e7a7d",
-    ringColor: "#bcd2d4",
-    rimColor: "#d4f2f0",
-    sheenColor: "#8ec7c5",
-    roughness: 0.23,
-    metalness: 0.18,
-    clearcoat: 0.94,
-    clearcoatRoughness: 0.065,
-    iridescence: 0.28,
+    color: "#4d7b76",
+    ringColor: "#d8e8e3",
+    beadColor: "#f0faf6",
+    rimColor: "#e9fcf6",
+    sheenColor: "#a8d3c9",
+    roughness: 0.29,
+    metalness: 0.07,
+    clearcoat: 0.82,
+    clearcoatRoughness: 0.14,
+    iridescence: 0.12,
+    sheen: 0.22,
   },
   folder: {
-    color: "#7d7166",
-    ringColor: "#d2c5b4",
-    rimColor: "#f7ece0",
-    sheenColor: "#cbb9a4",
-    roughness: 0.24,
-    metalness: 0.34,
-    clearcoat: 0.92,
-    clearcoatRoughness: 0.07,
-    iridescence: 0.18,
+    color: "#877561",
+    ringColor: "#eae0d1",
+    beadColor: "#fbf6ee",
+    rimColor: "#fff4e6",
+    sheenColor: "#d6c4ab",
+    roughness: 0.31,
+    metalness: 0.11,
+    clearcoat: 0.8,
+    clearcoatRoughness: 0.15,
+    iridescence: 0.08,
+    sheen: 0.24,
   },
   entity: {
-    color: "#424c5c",
-    ringColor: "#c2cce0",
-    rimColor: "#dce6fa",
-    sheenColor: "#8d9cb8",
-    roughness: 0.18,
-    metalness: 0.44,
-    clearcoat: 0.98,
-    clearcoatRoughness: 0.045,
-    iridescence: 0.30,
+    color: "#475365",
+    ringColor: "#dfe6f1",
+    beadColor: "#f3f7fe",
+    rimColor: "#eff4ff",
+    sheenColor: "#aebbd0",
+    roughness: 0.26,
+    metalness: 0.12,
+    clearcoat: 0.88,
+    clearcoatRoughness: 0.12,
+    iridescence: 0.12,
+    sheen: 0.2,
   },
 };
 
@@ -123,18 +135,18 @@ void main() {
   float ndotv = clamp(abs(dot(N, V)), 0.0, 1.0);
   float edge = 1.0 - ndotv;
   float fresnel = pow(edge, uPower);
-  float outerRim = pow(edge, 3.6);
+  float outerRim = pow(edge, 4.1);
 
   float keyAlign = dot(W, normalize(uKeyDir));
-  float keyMask = smoothstep(-0.1, 0.85, keyAlign);
-  float shadowMask = smoothstep(0.35, -0.75, keyAlign);
-  float backRimMask = smoothstep(0.45, -0.65, keyAlign) * 0.65 + 0.35;
+  float keyMask = smoothstep(-0.05, 0.88, keyAlign);
+  float shadowMask = smoothstep(0.32, -0.78, keyAlign);
+  float backRimMask = smoothstep(0.45, -0.62, keyAlign) * 0.62 + 0.38;
 
   float rimTerm = fresnel * backRimMask * uRimOpacity;
   float glintTerm = outerRim * keyMask * uGlintOpacity;
   float contourTerm = outerRim * shadowMask * uContourOpacity;
 
-  float alpha = clamp(rimTerm + glintTerm + contourTerm, 0.0, 0.92);
+  float alpha = clamp(rimTerm + glintTerm + contourTerm, 0.0, 0.9);
   if (alpha <= 0.002) discard;
 
   vec3 accum = uRimColor * rimTerm + vec3(1.0) * glintTerm + uContourColor * contourTerm;
@@ -173,13 +185,18 @@ function sampleGrid(grid: Float32Array, cols: number, rows: number, u: number, v
 
 function buildSculptedMaps(width: number, height: number): { normalMap: Texture; roughnessMap: Texture } {
   const rand = nextRandom(0x6c8fa3);
-  const coarseCols = 32;
-  const coarseRows = 16;
-  const fineCols = 96;
-  const fineRows = 48;
+  const coarseCols = 16;
+  const coarseRows = 8;
+  const midCols = 40;
+  const midRows = 20;
+  const fineCols = 88;
+  const fineRows = 44;
+
   const coarse = new Float32Array(coarseCols * coarseRows);
+  const mid = new Float32Array(midCols * midRows);
   const fine = new Float32Array(fineCols * fineRows);
   for (let i = 0; i < coarse.length; i++) coarse[i] = rand();
+  for (let i = 0; i < mid.length; i++) mid[i] = rand();
   for (let i = 0; i < fine.length; i++) fine[i] = rand();
 
   const heights = new Float32Array(width * height);
@@ -187,33 +204,24 @@ function buildSculptedMaps(width: number, height: number): { normalMap: Texture;
 
   for (let y = 0; y < height; y++) {
     const v = (y + 0.5) / height;
-    const poleTaper = Math.pow(Math.sin(Math.PI * v), 0.75);
+    const poleTaper = Math.pow(Math.sin(Math.PI * v), 0.85);
 
-    // Precision-lathed equatorial & tropical recessed bevel seams.
+    // Whisper-thin machined equator parting line — catches studio highlight
+    // softly like high-grade anodized ceramic hardware.
     const eqDist = Math.abs(v - 0.5);
-    const eqGroove = Math.exp(-Math.pow(eqDist / 0.012, 2)) * -0.62;
-    const tropDist = Math.min(Math.abs(v - 0.29), Math.abs(v - 0.71));
-    const tropGroove = Math.exp(-Math.pow(tropDist / 0.009, 2)) * -0.34;
-    // Polished equatorial band vs. satin micro-textured domes.
-    const polishedBand = Math.exp(-Math.pow(eqDist / 0.075, 2));
+    const eqSeam = Math.exp(-Math.pow(eqDist / 0.0038, 2)) * -0.15;
 
     for (let x = 0; x < width; x++) {
       const u = (x + 0.5) / width;
       const nCoarse = sampleGrid(coarse, coarseCols, coarseRows, u, v) - 0.5;
+      const nMid = sampleGrid(mid, midCols, midRows, u, v) - 0.5;
       const nFine = sampleGrid(fine, fineCols, fineRows, u, v) - 0.5;
-      const micro = (rand() - 0.5) * 0.14;
 
-      // Subtle meridian instrument ticks along the equatorial collar.
-      const tickPhase = Math.abs(((u * 8) % 1) - 0.5);
-      const tickMask = Math.exp(-Math.pow(eqDist / 0.036, 2)) * Math.exp(-Math.pow(tickPhase / 0.018, 2));
-      const meridianTick = -0.28 * tickMask;
+      const porcelainGrain = (nCoarse * 0.42 + nMid * 0.36 + nFine * 0.22) * poleTaper;
+      heights[y * width + x] = porcelainGrain * 0.36 + eqSeam * poleTaper;
 
-      const grain = (nCoarse * 0.48 + nFine * 0.36 + micro) * (1 - polishedBand * 0.58) * poleTaper;
-      heights[y * width + x] = grain + (eqGroove + tropGroove + meridianTick) * poleTaper;
-
-      const grooveRough = Math.min(1, Math.abs(eqGroove + tropGroove) * 0.55);
-      const roughVal = 0.88 - polishedBand * 0.42 + (nCoarse * 0.12 + nFine * 0.10) * poleTaper + grooveRough * 0.18;
-      const byte = Math.max(68, Math.min(255, Math.round(roughVal * 255)));
+      const roughVal = 0.92 + (nCoarse * 0.045 + nMid * 0.035 + nFine * 0.025) * poleTaper - Math.abs(eqSeam) * 0.16;
+      const byte = Math.max(164, Math.min(255, Math.round(roughVal * 255)));
       const offset = (y * width + x) * 4;
       roughBytes[offset] = byte;
       roughBytes[offset + 1] = byte;
@@ -223,7 +231,7 @@ function buildSculptedMaps(width: number, height: number): { normalMap: Texture;
   }
 
   const normalBytes = new Uint8Array(width * height * 4);
-  const strength = 2.65;
+  const strength = 0.95;
   for (let y = 0; y < height; y++) {
     const yUp = Math.max(0, y - 1);
     const yDown = Math.min(height - 1, y + 1);
@@ -269,13 +277,13 @@ function createHaloTexture(size: number): Texture {
     canvas.height = size;
     const ctx = canvas.getContext("2d");
     if (ctx) {
-      const cx = size * 0.46;
-      const cy = size * 0.54;
-      const grad = ctx.createRadialGradient(cx, cy, size * 0.08, size * 0.5, size * 0.5, size * 0.49);
-      grad.addColorStop(0.0, "rgba(58, 70, 92, 0.44)");
-      grad.addColorStop(0.36, "rgba(74, 88, 112, 0.28)");
-      grad.addColorStop(0.66, "rgba(102, 116, 140, 0.11)");
-      grad.addColorStop(1.0, "rgba(130, 144, 168, 0.0)");
+      const cx = size * 0.45;
+      const cy = size * 0.56;
+      const grad = ctx.createRadialGradient(cx, cy, size * 0.06, size * 0.5, size * 0.5, size * 0.49);
+      grad.addColorStop(0.0, "rgba(56, 68, 92, 0.28)");
+      grad.addColorStop(0.32, "rgba(74, 88, 112, 0.16)");
+      grad.addColorStop(0.64, "rgba(104, 118, 142, 0.05)");
+      grad.addColorStop(1.0, "rgba(134, 148, 172, 0.0)");
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, size, size);
       const tex = new CanvasTexture(canvas);
@@ -288,14 +296,14 @@ function createHaloTexture(size: number): Texture {
   const bytes = new Uint8Array(size * size * 4);
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      const dx = (x / size - 0.46) * 2;
-      const dy = (y / size - 0.54) * 2;
+      const dx = (x / size - 0.45) * 2;
+      const dy = (y / size - 0.56) * 2;
       const r = Math.min(1, Math.hypot(dx, dy));
-      const alpha = Math.pow(1 - r, 2.2) * 0.42;
+      const alpha = Math.pow(1 - r, 2.3) * 0.28;
       const offset = (y * size + x) * 4;
-      bytes[offset] = 68;
-      bytes[offset + 1] = 80;
-      bytes[offset + 2] = 104;
+      bytes[offset] = 62;
+      bytes[offset + 1] = 74;
+      bytes[offset + 2] = 98;
       bytes[offset + 3] = Math.round(alpha * 255);
     }
   }
@@ -305,8 +313,29 @@ function createHaloTexture(size: number): Texture {
   return fallback;
 }
 
+function createSoftboxTexture(size = 128): Texture | null {
+  if (typeof document === "undefined") return null;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  const half = size * 0.5;
+  const grad = ctx.createRadialGradient(half, half, size * 0.05, half, half, half);
+  grad.addColorStop(0.0, "rgba(255, 255, 255, 1.0)");
+  grad.addColorStop(0.45, "rgba(255, 255, 255, 0.85)");
+  grad.addColorStop(0.75, "rgba(255, 255, 255, 0.24)");
+  grad.addColorStop(1.0, "rgba(255, 255, 255, 0.0)");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new CanvasTexture(canvas);
+  tex.colorSpace = SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export function createSurfaceTextures(): SurfaceTextures {
-  const { normalMap, roughnessMap } = buildSculptedMaps(256, 128);
+  const { normalMap, roughnessMap } = buildSculptedMaps(384, 192);
   const haloMap = createHaloTexture(128);
   const disposeNormal = normalMap.dispose.bind(normalMap);
   const disposeRoughness = roughnessMap.dispose.bind(roughnessMap);
@@ -330,8 +359,9 @@ export function createSurfaceTextures(): SurfaceTextures {
 
 export function createStudioEnvironment(renderer: WebGLRenderer): WebGLCubeRenderTarget {
   const studioScene = new Scene();
-  studioScene.background = new Color("#7d8ba3");
+  studioScene.background = new Color("#8492aa");
 
+  const softboxMap = createSoftboxTexture(128);
   const disposableGeometries: PlaneGeometry[] = [];
   const disposableMaterials: MeshBasicMaterial[] = [];
 
@@ -340,9 +370,17 @@ export function createStudioEnvironment(renderer: WebGLRenderer): WebGLCubeRende
     h: number,
     color: Color,
     position: [number, number, number],
+    feathered = false,
   ) => {
     const geometry = new PlaneGeometry(w, h);
-    const material = new MeshBasicMaterial({ color, side: DoubleSide, toneMapped: false });
+    const material = new MeshBasicMaterial({
+      color,
+      map: feathered && softboxMap ? softboxMap : null,
+      transparent: feathered && Boolean(softboxMap),
+      side: DoubleSide,
+      toneMapped: false,
+      depthWrite: !feathered,
+    });
     const mesh = new Mesh(geometry, material);
     mesh.position.set(position[0], position[1], position[2]);
     mesh.lookAt(0, 0, 0);
@@ -351,37 +389,39 @@ export function createStudioEnvironment(renderer: WebGLRenderer): WebGLCubeRende
     disposableMaterials.push(material);
   };
 
-  // HDR overhead & key softboxes for crisp curved window reflections under ACESFilmicToneMapping.
-  addPanel(16, 14, new Color().setRGB(2.85, 2.90, 3.05), [9, 13, 11]);
-  addPanel(20, 10, new Color().setRGB(2.15, 2.25, 2.45), [-2, 16, 3]);
-  // Cool rim strip-light and subtle violet back-kicker card.
-  addPanel(14, 16, new Color().setRGB(1.55, 1.75, 2.25), [-15, 4, 8]);
-  addPanel(15, 11, new Color().setRGB(1.45, 1.38, 1.95), [-9, 10, -14]);
-  // Dark negative-fill studio absorber cards to carve rich metallic & dielectric 3D contour contrast.
-  addPanel(18, 14, new Color("#1d2534"), [-13, -9, -6]);
-  addPanel(18, 12, new Color("#252f42"), [14, -8, -8]);
-  addPanel(28, 28, new Color("#3a4559"), [0, -16, 0]);
+  // Feathered HDR photographic softboxes create liquid curved crescent highlights
+  // on clearcoat porcelain orbs rather than harsh rectangular reflections.
+  addPanel(20, 16, new Color().setRGB(3.1, 3.15, 3.3), [9, 13, 11], true);
+  addPanel(24, 13, new Color().setRGB(2.25, 2.35, 2.55), [-2, 16, 4], true);
+  // Cool sculptural side strip-light and subtle violet architectural back-kicker.
+  addPanel(16, 18, new Color().setRGB(1.55, 1.75, 2.25), [-15, 5, 8], true);
+  addPanel(18, 13, new Color().setRGB(1.5, 1.42, 2.05), [-9, 10, -14], true);
+  // Deep negative-fill studio absorber flags for crisp 3D volume contrast.
+  addPanel(20, 15, new Color("#1a2231"), [-13, -9, -6], false);
+  addPanel(20, 14, new Color("#222c3f"), [14, -8, -8], false);
+  addPanel(30, 30, new Color("#364155"), [0, -16, 0], false);
 
   const pmrem = new PMREMGenerator(renderer);
-  const envRT = pmrem.fromScene(studioScene, 0.028);
+  const envRT = pmrem.fromScene(studioScene, 0.032);
 
   for (const geometry of disposableGeometries) geometry.dispose();
   for (const material of disposableMaterials) material.dispose();
+  softboxMap?.dispose();
   pmrem.dispose();
 
   return envRT;
 }
 
 export function createStudioLights(): Light[] {
-  const hemi = new HemisphereLight(0xf6f9ff, 0x2b3446, 0.65);
+  const hemi = new HemisphereLight(0xf8faff, 0x293245, 0.68);
 
-  const key = new DirectionalLight(0xffffff, 2.95);
+  const key = new DirectionalLight(0xffffff, 3.05);
   key.position.set(175, 245, 195);
 
-  const fill = new DirectionalLight(0xc2d6ff, 0.52);
+  const fill = new DirectionalLight(0xc6daff, 0.56);
   fill.position.set(-185, -85, 110);
 
-  const rim = new DirectionalLight(0xebe4ff, 2.10);
+  const rim = new DirectionalLight(0xede7ff, 2.2);
   rim.position.set(-125, 155, -215);
 
   return [hemi, key, fill, rim];
@@ -395,38 +435,56 @@ export function createNodeMaterials(nodeType: string, textures: SurfaceTextures)
     metalness: rest.metalness,
     clearcoat: rest.clearcoat,
     clearcoatRoughness: rest.clearcoatRoughness,
-    ior: 1.54,
-    reflectivity: 0.88,
+    ior: 1.52,
+    reflectivity: 0.72,
     iridescence: rest.iridescence,
-    iridescenceIOR: 1.36,
-    iridescenceThicknessRange: [140, 420],
-    sheen: 0.28,
-    sheenRoughness: 0.32,
+    iridescenceIOR: 1.32,
+    iridescenceThicknessRange: [130, 360],
+    sheen: rest.sheen,
+    sheenRoughness: 0.42,
     sheenColor: new Color(rest.sheenColor),
     normalMap: textures.normalMap,
-    normalScale: new Vector2(0.42, 0.42),
+    normalScale: new Vector2(0.18, 0.18),
     roughnessMap: textures.roughnessMap,
-    envMapIntensity: 1.28,
+    envMapIntensity: 1.06,
   });
 
+  // Translucent brushed platinum/titanium hairline ring: keeps depthWrite off so
+  // the orb stays cleanly legible in front while the orbital arc halos behind.
   const ringMaterial = new MeshPhysicalMaterial({
     color: rest.ringColor,
-    roughness: 0.16,
-    metalness: 0.86,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.05,
-    reflectivity: 0.95,
-    envMapIntensity: 1.48,
+    roughness: 0.24,
+    metalness: 0.92,
+    clearcoat: 0.72,
+    clearcoatRoughness: 0.14,
+    reflectivity: 0.78,
+    envMapIntensity: 1.18,
+    transparent: true,
+    opacity: 0.52,
+    depthWrite: false,
+  });
+
+  // Luminous pearl-metal satellite index dot on the orbital hairline.
+  const beadMaterial = new MeshPhysicalMaterial({
+    color: rest.beadColor,
+    roughness: 0.18,
+    metalness: 0.75,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.08,
+    envMapIntensity: 1.25,
+    transparent: true,
+    opacity: 0.82,
+    depthWrite: false,
   });
 
   const rimMaterial = new ShaderMaterial({
     uniforms: {
       uRimColor: { value: new Color(rest.rimColor) },
-      uContourColor: { value: new Color("#232c3d") },
-      uRimOpacity: { value: 0.32 },
-      uContourOpacity: { value: 0.36 },
-      uGlintOpacity: { value: 0.30 },
-      uPower: { value: 2.35 },
+      uContourColor: { value: new Color("#222a38") },
+      uRimOpacity: { value: 0.22 },
+      uContourOpacity: { value: 0.16 },
+      uGlintOpacity: { value: 0.2 },
+      uPower: { value: 3.25 },
       uKeyDir: { value: new Vector3(175, 245, 195).normalize() },
     },
     vertexShader: FRESNEL_VERTEX,
@@ -438,15 +496,15 @@ export function createNodeMaterials(nodeType: string, textures: SurfaceTextures)
 
   const haloMaterial = new SpriteMaterial({
     map: textures.haloMap,
-    color: new Color("#56647c"),
+    color: new Color("#5a667c"),
     transparent: true,
-    opacity: 0.62,
+    opacity: 0.34,
     depthWrite: false,
     depthTest: true,
     toneMapped: false,
   });
 
-  return { sphereMaterial, ringMaterial, rimMaterial, haloMaterial };
+  return { sphereMaterial, ringMaterial, beadMaterial, rimMaterial, haloMaterial };
 }
 
 export function applyNodeMaterialState(
@@ -454,128 +512,156 @@ export function applyNodeMaterialState(
   nodeType: string,
   state: NodeVisualState,
 ) {
-  const { sphereMaterial, ringMaterial, rimMaterial, haloMaterial } = entry;
-  const active = state.isHovered || state.isDragged;
+  const { sphereMaterial, ringMaterial, beadMaterial, rimMaterial, haloMaterial } = entry;
+  const hover = Math.max(0, Math.min(1, state.hoverAmount));
+  const drag = Math.max(0, Math.min(1, state.dragAmount));
+  const sympathy = Math.max(0, Math.min(1, state.sympathyAmount));
+  const active = Math.max(hover, drag);
 
   if (state.isFocus) {
+    // Preserve deep blue-violet hue (#5b47f5) so E2E strict focus-sphere mask isolates it cleanly.
     sphereMaterial.color.set("#5b47f5");
     sphereMaterial.emissive.set("#3c28b0");
-    sphereMaterial.emissiveIntensity = 0.24 + (active ? 0.12 : 0);
+    sphereMaterial.emissiveIntensity = 0.26 + active * 0.14 + sympathy * 0.06;
     sphereMaterial.roughness = 0.18;
-    sphereMaterial.metalness = 0.16;
+    sphereMaterial.metalness = 0.14;
     sphereMaterial.clearcoat = 1.0;
-    sphereMaterial.clearcoatRoughness = 0.045;
-    sphereMaterial.iridescence = 0.34;
-    sphereMaterial.sheen = 0.44;
-    sphereMaterial.sheenColor.set("#a99cff");
-    sphereMaterial.envMapIntensity = 1.32;
+    sphereMaterial.clearcoatRoughness = 0.05;
+    sphereMaterial.iridescence = 0.2;
+    sphereMaterial.sheen = 0.36;
+    sphereMaterial.sheenColor.set("#b2a6ff");
+    sphereMaterial.envMapIntensity = 1.26 + drag * 0.14;
 
-    ringMaterial.color.set("#d4d0ff");
-    ringMaterial.emissive.set("#4e3bd1");
-    ringMaterial.emissiveIntensity = active ? 0.34 : 0.20;
-    ringMaterial.roughness = 0.13;
-    ringMaterial.metalness = 0.88;
-    ringMaterial.envMapIntensity = 1.55;
+    ringMaterial.color.set("#e4e0ff");
+    ringMaterial.emissive.set("#5845e0");
+    ringMaterial.emissiveIntensity = 0.2 + hover * 0.12 + drag * 0.26;
+    ringMaterial.opacity = 0.88 + active * 0.12;
+    ringMaterial.roughness = 0.2;
+    ringMaterial.metalness = 0.92;
+    ringMaterial.envMapIntensity = 1.24;
 
-    rimMaterial.uniforms.uRimColor.value.set("#9488ff");
-    rimMaterial.uniforms.uContourColor.value.set("#1f1654");
-    rimMaterial.uniforms.uRimOpacity.value = active ? 0.68 : 0.52;
-    rimMaterial.uniforms.uContourOpacity.value = 0.42;
-    rimMaterial.uniforms.uGlintOpacity.value = active ? 0.48 : 0.38;
+    beadMaterial.color.set("#ffffff");
+    beadMaterial.emissive.set("#7a6cff");
+    beadMaterial.emissiveIntensity = 0.32 + active * 0.36;
+    beadMaterial.opacity = 0.96;
 
-    haloMaterial.color.set("#4c5678");
-    haloMaterial.opacity = active ? 0.88 : 0.78;
+    rimMaterial.uniforms.uRimColor.value.set("#b2a8ff");
+    rimMaterial.uniforms.uContourColor.value.set("#22185c");
+    rimMaterial.uniforms.uRimOpacity.value = 0.48 + active * 0.18;
+    rimMaterial.uniforms.uContourOpacity.value = 0.34;
+    rimMaterial.uniforms.uGlintOpacity.value = 0.36 + active * 0.14;
+
+    haloMaterial.color.set("#4c567a");
+    haloMaterial.opacity = 0.64 + hover * 0.1 + drag * 0.16;
     return;
   }
 
   if (state.isNeighbour) {
-    // Keep B/R < 1.45 (#a39ae8 -> R=163, G=154, B=232) so E2E strict focus-sphere mask isolates focus cleanly.
+    // Keep B/R < 1.45 (#a39ae8 -> R=163, G=154, B=232) so focus mask isolates focus cleanly.
     sphereMaterial.color.set("#a39ae8");
     sphereMaterial.emissive.set("#5b51a6");
-    sphereMaterial.emissiveIntensity = 0.09 + (active ? 0.10 : 0);
-    sphereMaterial.roughness = 0.21;
-    sphereMaterial.metalness = 0.14;
-    sphereMaterial.clearcoat = 0.96;
-    sphereMaterial.clearcoatRoughness = 0.055;
-    sphereMaterial.iridescence = 0.28;
-    sphereMaterial.sheen = 0.32;
-    sphereMaterial.sheenColor.set("#cfc9ff");
-    sphereMaterial.envMapIntensity = 1.24;
+    sphereMaterial.emissiveIntensity = 0.08 + active * 0.1 + sympathy * 0.08;
+    sphereMaterial.roughness = 0.25;
+    sphereMaterial.metalness = 0.1;
+    sphereMaterial.clearcoat = 0.88;
+    sphereMaterial.clearcoatRoughness = 0.12;
+    sphereMaterial.iridescence = 0.16;
+    sphereMaterial.sheen = 0.26;
+    sphereMaterial.sheenColor.set("#d4cfff");
+    sphereMaterial.envMapIntensity = 1.04 + active * 0.08;
 
-    ringMaterial.color.set("#dedbff");
-    ringMaterial.emissive.set("#5e54a8");
-    ringMaterial.emissiveIntensity = active ? 0.22 : 0.10;
-    ringMaterial.roughness = 0.15;
-    ringMaterial.metalness = 0.84;
-    ringMaterial.envMapIntensity = 1.45;
+    ringMaterial.color.set("#e5e2ff");
+    ringMaterial.emissive.set("#6258b2");
+    ringMaterial.emissiveIntensity = 0.1 + active * 0.16 + sympathy * 0.18;
+    ringMaterial.opacity = 0.72 + active * 0.2 + sympathy * 0.16;
+    ringMaterial.roughness = 0.24;
+    ringMaterial.metalness = 0.9;
+    ringMaterial.envMapIntensity = 1.18;
 
-    rimMaterial.uniforms.uRimColor.value.set("#cfc8ff");
+    beadMaterial.color.set("#f7f5ff");
+    beadMaterial.emissive.set("#7b70cf");
+    beadMaterial.emissiveIntensity = 0.18 + active * 0.24 + sympathy * 0.22;
+    beadMaterial.opacity = 0.92;
+
+    rimMaterial.uniforms.uRimColor.value.set("#d8d3ff");
     rimMaterial.uniforms.uContourColor.value.set("#2b284d");
-    rimMaterial.uniforms.uRimOpacity.value = active ? 0.54 : 0.38;
-    rimMaterial.uniforms.uContourOpacity.value = 0.36;
-    rimMaterial.uniforms.uGlintOpacity.value = 0.34;
+    rimMaterial.uniforms.uRimOpacity.value = 0.32 + active * 0.16 + sympathy * 0.14;
+    rimMaterial.uniforms.uContourOpacity.value = 0.22;
+    rimMaterial.uniforms.uGlintOpacity.value = 0.28 + active * 0.08;
 
-    haloMaterial.color.set("#5a647d");
-    haloMaterial.opacity = active ? 0.74 : 0.64;
+    haloMaterial.color.set("#58627d");
+    haloMaterial.opacity = 0.48 + active * 0.12 + sympathy * 0.08;
     return;
   }
 
   if (state.isSubdued) {
-    sphereMaterial.color.set("#c1c8d4");
+    sphereMaterial.color.set("#c5cbd6");
     sphereMaterial.emissive.set("#000000");
-    sphereMaterial.emissiveIntensity = active ? 0.06 : 0;
-    sphereMaterial.roughness = 0.50;
-    sphereMaterial.metalness = 0.06;
-    sphereMaterial.clearcoat = active ? 0.55 : 0.28;
-    sphereMaterial.clearcoatRoughness = 0.24;
-    sphereMaterial.iridescence = 0.06;
+    sphereMaterial.emissiveIntensity = active * 0.05;
+    sphereMaterial.roughness = 0.54 - active * 0.12;
+    sphereMaterial.metalness = 0.04;
+    sphereMaterial.clearcoat = 0.24 + active * 0.32;
+    sphereMaterial.clearcoatRoughness = 0.28;
+    sphereMaterial.iridescence = 0.03;
     sphereMaterial.sheen = 0.08;
-    sphereMaterial.envMapIntensity = 0.62;
+    sphereMaterial.envMapIntensity = 0.55 + active * 0.18;
 
-    ringMaterial.color.set("#ced5e0");
+    ringMaterial.color.set("#d2d8e2");
     ringMaterial.emissive.set("#000000");
     ringMaterial.emissiveIntensity = 0;
-    ringMaterial.roughness = 0.38;
+    ringMaterial.opacity = 0.16 + active * 0.28;
+    ringMaterial.roughness = 0.42;
     ringMaterial.metalness = 0.45;
-    ringMaterial.envMapIntensity = 0.72;
+    ringMaterial.envMapIntensity = 0.64;
 
-    rimMaterial.uniforms.uRimColor.value.set("#e2e8f2");
+    beadMaterial.color.set("#dde3ec");
+    beadMaterial.emissive.set("#000000");
+    beadMaterial.emissiveIntensity = 0;
+    beadMaterial.opacity = 0.24 + active * 0.38;
+
+    rimMaterial.uniforms.uRimColor.value.set("#e5ebf5");
     rimMaterial.uniforms.uContourColor.value.set("#5c6678");
-    rimMaterial.uniforms.uRimOpacity.value = active ? 0.26 : 0.12;
-    rimMaterial.uniforms.uContourOpacity.value = 0.16;
-    rimMaterial.uniforms.uGlintOpacity.value = 0.12;
+    rimMaterial.uniforms.uRimOpacity.value = 0.08 + active * 0.14;
+    rimMaterial.uniforms.uContourOpacity.value = 0.09;
+    rimMaterial.uniforms.uGlintOpacity.value = 0.08 + active * 0.08;
 
     haloMaterial.color.set("#7c8799");
-    haloMaterial.opacity = active ? 0.36 : 0.22;
+    haloMaterial.opacity = 0.15 + active * 0.16;
     return;
   }
 
   const rest = REST_STYLES[nodeType] ?? REST_STYLES.tag;
   sphereMaterial.color.set(rest.color);
-  sphereMaterial.emissive.set(active ? "#3d4c66" : "#111722");
-  sphereMaterial.emissiveIntensity = active ? 0.18 : 0.04;
-  sphereMaterial.roughness = rest.roughness;
+  sphereMaterial.emissive.set(drag > 0.05 || sympathy > 0.05 ? "#4a4388" : active > 0.05 ? "#38465d" : "#0d121b");
+  sphereMaterial.emissiveIntensity = 0.03 + hover * 0.09 + drag * 0.18 + sympathy * 0.1;
+  sphereMaterial.roughness = rest.roughness - active * 0.05;
   sphereMaterial.metalness = rest.metalness;
-  sphereMaterial.clearcoat = active ? 1.0 : rest.clearcoat;
-  sphereMaterial.clearcoatRoughness = rest.clearcoatRoughness;
-  sphereMaterial.iridescence = rest.iridescence;
-  sphereMaterial.sheen = 0.28;
+  sphereMaterial.clearcoat = Math.min(1, rest.clearcoat + active * 0.14);
+  sphereMaterial.clearcoatRoughness = Math.max(0.06, rest.clearcoatRoughness - active * 0.05);
+  sphereMaterial.iridescence = rest.iridescence + active * 0.06;
+  sphereMaterial.sheen = rest.sheen + active * 0.08;
   sphereMaterial.sheenColor.set(rest.sheenColor);
-  sphereMaterial.envMapIntensity = active ? 1.40 : 1.28;
+  sphereMaterial.envMapIntensity = 1.06 + active * 0.14 + sympathy * 0.06;
 
-  ringMaterial.color.set(rest.ringColor);
-  ringMaterial.emissive.set(active ? "#4c5c7a" : "#000000");
-  ringMaterial.emissiveIntensity = active ? 0.18 : 0;
-  ringMaterial.roughness = 0.15;
-  ringMaterial.metalness = 0.86;
-  ringMaterial.envMapIntensity = 1.48;
+  ringMaterial.color.set(drag > 0.05 || sympathy > 0.05 ? "#ded9ff" : rest.ringColor);
+  ringMaterial.emissive.set(drag > 0.05 || sympathy > 0.05 ? "#5a4cd4" : active > 0.05 ? "#4c5c75" : "#000000");
+  ringMaterial.emissiveIntensity = hover * 0.1 + drag * 0.28 + sympathy * 0.18;
+  ringMaterial.opacity = 0.5 + hover * 0.34 + drag * 0.44 + sympathy * 0.28;
+  ringMaterial.roughness = 0.24;
+  ringMaterial.metalness = 0.92;
+  ringMaterial.envMapIntensity = 1.18;
 
-  rimMaterial.uniforms.uRimColor.value.set(rest.rimColor);
-  rimMaterial.uniforms.uContourColor.value.set("#1e2636");
-  rimMaterial.uniforms.uRimOpacity.value = active ? 0.52 : 0.32;
-  rimMaterial.uniforms.uContourOpacity.value = 0.38;
-  rimMaterial.uniforms.uGlintOpacity.value = active ? 0.44 : 0.30;
+  beadMaterial.color.set(drag > 0.05 || sympathy > 0.05 ? "#ffffff" : rest.beadColor);
+  beadMaterial.emissive.set(drag > 0.05 || sympathy > 0.05 ? "#6d5dfc" : "#9aa8bf");
+  beadMaterial.emissiveIntensity = 0.06 + hover * 0.22 + drag * 0.42 + sympathy * 0.26;
+  beadMaterial.opacity = 0.78 + active * 0.2 + sympathy * 0.14;
 
-  haloMaterial.color.set("#56647c");
-  haloMaterial.opacity = active ? 0.78 : 0.62;
+  rimMaterial.uniforms.uRimColor.value.set(drag > 0.05 || sympathy > 0.05 ? "#c8c0ff" : rest.rimColor);
+  rimMaterial.uniforms.uContourColor.value.set("#222a38");
+  rimMaterial.uniforms.uRimOpacity.value = 0.22 + hover * 0.16 + drag * 0.26 + sympathy * 0.16;
+  rimMaterial.uniforms.uContourOpacity.value = 0.18;
+  rimMaterial.uniforms.uGlintOpacity.value = 0.2 + hover * 0.12 + drag * 0.18;
+
+  haloMaterial.color.set("#5a667c");
+  haloMaterial.opacity = 0.34 + hover * 0.12 + drag * 0.22 + sympathy * 0.08;
 }

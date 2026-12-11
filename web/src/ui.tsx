@@ -2,10 +2,29 @@ import { AlertCircle, ArrowLeft, ChevronRight, CircleCheck, Copy, FileText, Load
 import { type FormEvent, type ReactNode, useContext, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { errorMessage, labelOf } from "./api";
-import { Flip, gsap, MotionPreference, useGSAP } from "./motion";
+import { Flip, gsap, MOTION_EASE, MotionPreference, useGSAP, useScrollReveal } from "./motion";
 
 export function Page({ title, description, actions, children, back }: { title: string; description?: string; actions?: ReactNode; children: ReactNode; back?: { to: string; label: string } }) {
-  return <section className="page">
+  const section = useRef<HTMLElement>(null);
+  const reduced = useContext(MotionPreference);
+  useGSAP(() => {
+    if (reduced || !section.current) return;
+    const heading = section.current.querySelector(".page-heading");
+    const cards = section.current.querySelectorAll(":scope > .stats-strip > div, :scope > .filter-toolbar, :scope > .project-cards > .project-card, :scope > .capture-layout > *, :scope > .library-grid > *, :scope > .reading-grid > *, :scope > .settings-layout > *, :scope > .conversation-layout > *");
+    const tl = gsap.timeline({ defaults: { ease: MOTION_EASE.out, clearProps: "transform,opacity" } });
+    if (heading) tl.from(heading, { y: 8, opacity: 0.6, duration: 0.3 }, 0);
+    if (cards.length) {
+      tl.from(cards, {
+        y: 12,
+        opacity: 0,
+        duration: 0.36,
+        stagger: Math.min(0.045, 0.24 / cards.length),
+      }, 0.04);
+    }
+  }, { scope: section, dependencies: [reduced], revertOnUpdate: true });
+  useScrollReveal(section, ".content-section, .data-section");
+
+  return <section className="page" ref={section}>
     {back && <Link className="back-link" to={back.to}><ArrowLeft size={15} />{back.label}</Link>}
     <header className="page-heading"><div><h1>{title}</h1>{description && <p>{description}</p>}</div>{actions && <div className="heading-actions">{actions}</div>}</header>
     {children}
@@ -65,7 +84,7 @@ export function Segmented({ values, value, onChange, label }: { values: Array<[s
       const previous = animate && marker.dataset.ready === "true" ? Flip.getState(marker) : null;
       Object.assign(marker.style, next);
       marker.dataset.ready = "true";
-      if (previous) Flip.from(previous, { duration: .24, ease: "power2.out" });
+      if (previous) Flip.from(previous, { duration: .28, ease: MOTION_EASE.smooth });
     }
 
     place(!reduced);
@@ -95,7 +114,7 @@ export function Modal({ title, onClose, children, footer }: { title: string; onC
   const reduced = useContext(MotionPreference);
   useGSAP(() => {
     if (reduced || !ref.current) return;
-    gsap.from(ref.current, { y: 9, scale: .986, opacity: .7, duration: .22, ease: "power2.out", clearProps: "transform,opacity" });
+    gsap.from(ref.current, { y: 14, scale: .974, opacity: 0, duration: .26, ease: MOTION_EASE.out, clearProps: "transform,opacity" });
   }, { scope: ref, dependencies: [reduced], revertOnUpdate: true });
   useEffect(() => {
     const dialog = ref.current;
