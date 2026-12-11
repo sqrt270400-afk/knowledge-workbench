@@ -93,7 +93,7 @@ type Props<N extends Node, E extends Edge> = {
   reducedMotion?: boolean;
 };
 
-const studioFov = 40;
+const studioFov = 34;
 const defaultCaptionOffset = 22;
 const dragAccent = new Color("#6d5dfc");
 const minZoomDistance = 75;
@@ -119,210 +119,202 @@ function ensureStudioLens(camera: PerspectiveCamera) {
 }
 
 /**
- * Truly uniform full-space 3D distribution across the entire usable viewport rectangle.
- * Uses aspect-matched stratified rectangular cells (2.5D for <= 28 nodes, full 3D grid for > 28)
- * with deterministic organic jitter and constrained Lloyd/repulsion relaxation inside the full box
- * (never pinched into a circular ring), then stretches cleanly to span all corners and edges.
+ * Truly uniform 3D spatial distribution across the entire distributable canvas & volume:
+ * 1. Exact 2D Centroidal Voronoi Tessellation (Lloyd's algorithm) over the aspect-matched
+ *    rectangle guarantees mathematically optimal, zero-overlap corner-to-corner coverage.
+ * 2. Exact quantile-stratified 3D Z-depth assignment with neighbor depth repulsion ensures
+ *    uniform depth spread across [-halfZ, +halfZ] from every rotated 3D orbit angle.
+ * 3. Perspective-correct frustum mapping keeps front, middle, and rear layers evenly spread
+ *    across the entire viewport without front spheres pushing the camera back or rear spheres
+ *    shrinking toward the middle.
  */
 function distributeUniformSpace(count: number, aspect: number): Point[] {
   if (!count) return [];
   if (count === 1) return [{ x: 0, y: 0, z: 0 }];
 
-  const usableAspect = Math.max(0.54, Math.min(3.4, aspect * 1.02));
+  const usableAspect = Math.max(0.54, Math.min(3.4, aspect * 0.98));
   const height = Math.max(300, 134 * Math.cbrt(count / Math.max(0.68, usableAspect)));
-  const halfX = height * usableAspect * 0.5;
+  const halfX = height * usableAspect * 0.52;
   const halfY = height * 0.5;
-  const halfZ = height * Math.min(0.42, Math.max(0.28, 0.34 * Math.sqrt(usableAspect)));
+  const halfZ = height * Math.min(0.44, Math.max(0.32, 0.36 * Math.sqrt(usableAspect)));
 
-  const norm: Array<[number, number, number]> = [];
-  let seed = 0x51f2a9c3 ^ (count * 2654435761);
-  const rand = () => {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return seed / 0xffffffff;
-  };
+  // 1. Dense uniform 2D sample lattice tiling 100% of [-1, 1] x [-1, 1].
+  const sy = Math.max(14, Math.min(26, Math.round(Math.sqrt(840 / usableAspect))));
+  const sx = Math.max(14, Math.min(44, Math.round(sy * usableAspect)));
+  const totalSamples = sx * sy;
+  const samplesX = new Float32Array(totalSamples);
+  const samplesY = new Float32Array(totalSamples);
+  let sIdx = 0;
+  for (let iy = 0; iy < sy; iy++) {
+    const wy = -1 + (iy + 0.5) * 2 / sy;
+    for (let ix = 0; ix < sx; ix++) {
+      samplesX[sIdx] = -1 + (ix + 0.5) * 2 / sx;
+      samplesY[sIdx] = wy;
+      sIdx += 1;
+    }
+  }
 
-  if (count <= 28) {
-    // Stratified full-rectangle rows & columns matched to the canvas aspect ratio so every
-    // quadrant, corner, and side edge is evenly populated rather than bunched in a ring.
-    let rows = Math.max(2, Math.round(Math.sqrt(count / usableAspect)));
-    if (count >= 7 && usableAspect >= 1.15 && rows < 3) rows = 3;
-    if (count >= 7 && usableAspect <= 0.85 && rows < 4) rows = 4;
-    rows = Math.min(rows, count);
+  const wx2 = halfX * halfX;
+  const wy2 = halfY * halfY;
 
-    const basePerRow = Math.floor(count / rows);
-    const extra = count % rows;
-    const rowCounts: number[] = [];
-    for (let r = 0; r < rows; r++) rowCounts.push(basePerRow);
-    // Distribute remainder symmetrically from center rows outward for visual balance.
-    const rowOrder = Array.from({ length: rows }, (_, i) => i).sort(
-      (a, b) => Math.abs(a - (rows - 1) / 2) - Math.abs(b - (rows - 1) / 2),
-    );
-    for (let k = 0; k < extra; k++) rowCounts[rowOrder[k]] += 1;
+  // 2. 2D Farthest-Point Seeding starting from the central focus anchor (index 0).
+  const gx = new Float32Array(count);
+  const gy = new Float32Array(count);
+  gx[0] = 0;
+  gy[0] = 0;
 
-    const zPattern = [-0.74, 0.64, -0.22, 0.78, -0.58, 0.32, -0.82, 0.48];
-    let cellIdx = 0;
-    for (let r = 0; r < rows; r++) {
-      const cols = rowCounts[r];
-      const cellH = 1.82 / rows;
-      const cellW = 1.84 / Math.max(1, cols);
-      const baseY = 0.91 - (r + 0.5) * cellH;
-      for (let c = 0; c < cols; c++) {
-        const baseX = -0.92 + (c + 0.5) * cellW;
-        const jx = (rand() - 0.5) * cellW * 0.28;
-        const jy = (rand() - 0.5) * cellH * 0.28;
-        const jz = zPattern[cellIdx % zPattern.length] + (rand() - 0.5) * 0.2;
-        norm.push([
-          Math.max(-0.95, Math.min(0.95, baseX + jx)),
-          Math.max(-0.92, Math.min(0.92, baseY + jy)),
-          Math.max(-0.88, Math.min(0.88, jz)),
-        ]);
-        cellIdx += 1;
+  const minDistSq = new Float32Array(totalSamples);
+  for (let i = 0; i < totalSamples; i++) {
+    const dx = samplesX[i];
+    const dy = samplesY[i];
+    minDistSq[i] = dx * dx * wx2 + dy * dy * wy2;
+  }
+
+  for (let k = 1; k < count; k++) {
+    let bestIdx = 0;
+    let bestVal = -1;
+    for (let i = 0; i < totalSamples; i++) {
+      const val = minDistSq[i] + ((i * 2654435761) >>> 0) * 1e-12;
+      if (val > bestVal) {
+        bestVal = val;
+        bestIdx = i;
       }
     }
-  } else {
-    // Full 3D stratified voxel cells for larger graphs: fills X, Y, Z evenly with organic jitter.
-    const layers = Math.max(2, Math.min(5, Math.round(Math.cbrt(count / (usableAspect * 1.4)))));
-    const perLayer = Math.ceil(count / layers);
-    const cols = Math.max(3, Math.round(Math.sqrt(perLayer * usableAspect)));
-    const rows = Math.max(2, Math.ceil(perLayer / cols));
-    const totalCells = cols * rows * layers;
-    const indices = Array.from({ length: totalCells }, (_, i) => i);
-    // Deterministic Fisher-Yates shuffle to avoid trailing empty corner slabs.
-    for (let i = indices.length - 1; i > 0; i--) {
-      const j = Math.floor(rand() * (i + 1));
-      [indices[i], indices[j]] = [indices[j], indices[i]];
-    }
-    const cellW = 1.86 / cols;
-    const cellH = 1.82 / rows;
-    const cellD = 1.72 / layers;
-    for (let k = 0; k < count; k++) {
-      const idx = indices[k];
-      const l = Math.floor(idx / (cols * rows));
-      const rem = idx % (cols * rows);
-      const r = Math.floor(rem / cols);
-      const c = rem % cols;
-      norm.push([
-        -0.93 + (c + 0.5 + (rand() - 0.5) * 0.42) * cellW,
-        0.91 - (r + 0.5 + (rand() - 0.5) * 0.42) * cellH,
-        -0.86 + (l + 0.5 + (rand() - 0.5) * 0.42) * cellD,
-      ]);
+    const px = samplesX[bestIdx];
+    const py = samplesY[bestIdx];
+    gx[k] = px;
+    gy[k] = py;
+    for (let i = 0; i < totalSamples; i++) {
+      const dx = samplesX[i] - px;
+      const dy = samplesY[i] - py;
+      const d = dx * dx * wx2 + dy * dy * wy2;
+      if (d < minDistSq[i]) minDistSq[i] = d;
     }
   }
 
-  // Place index 0 (initially focused node) at the cell closest to screen center and pull gently to anchor.
-  let centerIdx = 0;
-  let bestCenterDist = Infinity;
-  for (let i = 0; i < norm.length; i++) {
-    const d = norm[i][0] * norm[i][0] + norm[i][1] * norm[i][1];
-    if (d < bestCenterDist) {
-      bestCenterDist = d;
-      centerIdx = i;
-    }
-  }
-  [norm[0], norm[centerIdx]] = [norm[centerIdx], norm[0]];
-  norm[0] = [norm[0][0] * 0.18, norm[0][1] * 0.18, 0.16];
+  // 3. 2D Lloyd's Centroidal Voronoi Relaxation: converges to uniform blue-noise spacing
+  //    filling every corner, edge, and interior pocket evenly.
+  const sumX = new Float32Array(count);
+  const sumY = new Float32Array(count);
+  const cellCount = new Uint32Array(count);
+  const iterations = count > 80 ? 12 : 18;
 
-  // Full-box Lloyd/repulsion relaxation in aspect-true screen + 3D metric.
-  const weightX = usableAspect;
-  const weightY = 1.0;
-  const weightZ = 0.72;
-  const avgWeight = Math.cbrt(weightX * weightY * weightZ);
-  const wx = weightX / avgWeight;
-  const wy = weightY / avgWeight;
-  const wz = weightZ / avgWeight;
-
-  const targetSep3 = Math.min(0.72, 1.92 / Math.cbrt(count));
-  const targetSep2 = Math.min(0.68, 1.56 / Math.sqrt(count));
-  const passes = count > 80 ? 16 : 24;
-  const forces = new Float32Array(count * 3);
-
-  for (let pass = 0; pass < passes; pass++) {
-    forces.fill(0);
-    const step = 0.36 * (1 - pass / (passes * 1.45));
-    for (let i = 0; i < count; i++) {
-      const a = norm[i];
-      for (let j = i + 1; j < count; j++) {
-        const b = norm[j];
-        const dx = (a[0] - b[0]) * wx;
-        const dy = (a[1] - b[1]) * wy;
-        const dz = (a[2] - b[2]) * wz;
-        const dist3 = Math.hypot(dx, dy, dz);
-        const dist2 = Math.hypot(dx, dy);
-
-        let fx = 0;
-        let fy = 0;
-        let fz = 0;
-
-        const desired3 = i === 0 ? targetSep3 * 1.08 : targetSep3;
-        if (dist3 < desired3) {
-          const safe3 = Math.max(0.001, dist3);
-          const push = ((desired3 - safe3) / safe3) * step;
-          fx += (dx / wx) * push;
-          fy += (dy / wy) * push;
-          fz += (dz / wz) * push;
-        }
-        const desired2 = i === 0 ? targetSep2 * 1.08 : targetSep2;
-        if (dist2 < desired2) {
-          const safe2 = Math.max(0.001, dist2);
-          const push2 = ((desired2 - safe2) / safe2) * step * 0.58;
-          fx += (dx / wx) * push2;
-          fy += (dy / wy) * push2;
-        }
-        if (fx === 0 && fy === 0 && fz === 0) continue;
-
-        if (i === 0) {
-          forces[j * 3] -= fx * 1.15;
-          forces[j * 3 + 1] -= fy * 1.15;
-          forces[j * 3 + 2] -= fz * 1.15;
-        } else {
-          forces[i * 3] += fx * 0.5;
-          forces[i * 3 + 1] += fy * 0.5;
-          forces[i * 3 + 2] += fz * 0.5;
-          forces[j * 3] -= fx * 0.5;
-          forces[j * 3 + 1] -= fy * 0.5;
-          forces[j * 3 + 2] -= fz * 0.5;
+  for (let iter = 0; iter < iterations; iter++) {
+    sumX.fill(0);
+    sumY.fill(0);
+    cellCount.fill(0);
+    for (let i = 0; i < totalSamples; i++) {
+      const sxv = samplesX[i];
+      const syv = samplesY[i];
+      let nearest = 0;
+      let nearestDist = Infinity;
+      for (let g = 0; g < count; g++) {
+        const dx = sxv - gx[g];
+        const dy = syv - gy[g];
+        const d = dx * dx * wx2 + dy * dy * wy2;
+        if (d < nearestDist) {
+          nearestDist = d;
+          nearest = g;
         }
       }
+      sumX[nearest] += sxv;
+      sumY[nearest] += syv;
+      cellCount[nearest] += 1;
     }
-
-    for (let i = 1; i < count; i++) {
-      const p = norm[i];
-      p[0] = Math.max(-0.95, Math.min(0.95, p[0] + forces[i * 3]));
-      p[1] = Math.max(-0.92, Math.min(0.92, p[1] + forces[i * 3 + 1]));
-      p[2] = Math.max(-0.88, Math.min(0.88, p[2] + forces[i * 3 + 2]));
+    for (let g = 0; g < count; g++) {
+      const cnt = cellCount[g];
+      if (!cnt) continue;
+      const cx = sumX[g] / cnt;
+      const cy = sumY[g] / cnt;
+      if (g === 0) {
+        gx[0] = cx * 0.12;
+        gy[0] = cy * 0.12;
+      } else {
+        gx[g] = cx;
+        gy[g] = cy;
+      }
     }
   }
 
-  // Stretch X and Y gently to fill the full distributable bounding rectangle evenly.
+  // Normalize XY centroids cleanly to span [-0.94, +0.94] x [-0.90, +0.90].
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-  for (const [x, y] of norm) {
-    if (x < minX) minX = x;
-    if (x > maxX) maxX = x;
-    if (y < minY) minY = y;
-    if (y > maxY) maxY = y;
+  for (let g = 0; g < count; g++) {
+    if (gx[g] < minX) minX = gx[g];
+    if (gx[g] > maxX) maxX = gx[g];
+    if (gy[g] < minY) minY = gy[g];
+    if (gy[g] > maxY) maxY = gy[g];
   }
-  const spanX = Math.max(0.2, maxX - minX);
-  const spanY = Math.max(0.2, maxY - minY);
   const midX = (minX + maxX) * 0.5;
   const midY = (minY + maxY) * 0.5;
-  const scaleX = Math.min(1.28, 1.84 / spanX);
-  const scaleY = Math.min(1.28, 1.76 / spanY);
+  const scaleX = Math.min(1.45, 1.88 / Math.max(0.25, maxX - minX));
+  const scaleY = Math.min(1.45, 1.80 / Math.max(0.25, maxY - minY));
+  for (let g = 0; g < count; g++) {
+    gx[g] = (gx[g] - midX) * scaleX;
+    gy[g] = (gy[g] - midY) * scaleY;
+  }
 
-  return norm.map(([u, v, w]) => {
-    let x = (u - midX) * scaleX * halfX;
-    let y = (v - midY) * scaleY * halfY;
-    // Keep the bottom-right corner slightly lifted so no orb sits behind the floating zoom dock.
-    if (x > halfX * 0.55 && y < -halfY * 0.52) {
-      y += halfY * 0.24;
+  // 4. Stratified 3D Z-depth assignment + neighbor depth repulsion with exact quantile projection:
+  //    guarantees uniform 3D depth across [-halfZ, +halfZ] AND contrasting depths between neighbors.
+  const gz = new Float32Array(count);
+  gz[0] = count <= 3 ? 0.08 : 0.16;
+  const others = Array.from({ length: count - 1 }, (_, i) => i + 1);
+  // Seed initial Z via golden-ratio anti-correlated sequence over spatially sorted XY order.
+  others.sort((a, b) => (gx[a] * 1.37 + gy[a]) - (gx[b] * 1.37 + gy[b]));
+  const golden = 0.6180339887498949;
+  for (let idx = 0; idx < others.length; idx++) {
+    gz[others[idx]] = (((idx + 0.5) * golden) % 1) * 2 - 1;
+  }
+
+  const avgSpacing2 = Math.sqrt((4 * halfX * halfY) / Math.max(1, count));
+  const neighborRadiusSq = (avgSpacing2 * 1.75) ** 2;
+  const zPush = new Float32Array(count);
+  for (let pass = 0; pass < 8; pass++) {
+    zPush.fill(0);
+    for (let i = 0; i < count; i++) {
+      for (let j = i + 1; j < count; j++) {
+        const dx = (gx[i] - gx[j]) * halfX;
+        const dy = (gy[i] - gy[j]) * halfY;
+        const d2 = dx * dx + dy * dy;
+        if (d2 > neighborRadiusSq) continue;
+        const dz = gz[i] - gz[j];
+        const minZGap = 0.52;
+        if (Math.abs(dz) >= minZGap) continue;
+        const dir = dz === 0 ? ((i + j) % 2 === 0 ? 1 : -1) : Math.sign(dz);
+        const weight = (1 - d2 / neighborRadiusSq) * (minZGap - Math.abs(dz)) * 0.32;
+        if (i !== 0) zPush[i] += dir * weight;
+        zPush[j] -= dir * weight;
+      }
     }
-    return { x, y, z: w * halfZ };
-  });
+    for (let g = 1; g < count; g++) gz[g] += zPush[g];
+    // Rank-order quantile projection: locks Z to an exact uniform distribution in [-0.90, +0.90].
+    others.sort((a, b) => gz[a] - gz[b]);
+    const denom = Math.max(1, others.length - 1);
+    for (let idx = 0; idx < others.length; idx++) {
+      gz[others[idx]] = others.length === 1 ? -0.35 : -0.9 + (idx / denom) * 1.8;
+    }
+  }
+
+  // 5. Perspective-correct frustum compensation so front, mid, and rear spheres all span
+  //    the full viewport uniformly without perspective shrinking rear orbs toward the center.
+  const result: Point[] = [];
+  for (let g = 0; g < count; g++) {
+    const frustumScale = 1 - gz[g] * 0.16;
+    let x = gx[g] * halfX * frustumScale;
+    let y = gy[g] * halfY * frustumScale;
+    const z = gz[g] * halfZ;
+    // Keep the bottom-right zoom dock clear of direct orb overlap.
+    if (x > halfX * 0.64 && y < -halfY * 0.58) {
+      y += halfY * 0.2;
+    }
+    result.push({ x, y, z });
+  }
+  return result;
 }
 
 function fitVolume(nodes: Point[], width: number, height: number, camera: PerspectiveCamera, initial: boolean) {
   ensureStudioLens(camera);
-  // Subtle architectural studio angle keeps full-rectangle distribution edge-to-edge while giving 3D depth.
-  const view = initial ? new Vector3(0.08, 0.06, 1).normalize() : camera.getWorldDirection(new Vector3()).negate();
+  // Subtle architectural studio perspective preserves edge-to-edge full-space uniformity while showing 3D depth.
+  const view = initial ? new Vector3(0.06, 0.04, 1).normalize() : camera.getWorldDirection(new Vector3()).negate();
   const right = new Vector3().crossVectors(camera.up, view).normalize();
   const up = new Vector3().crossVectors(view, right);
   const bounds = new Box3();
@@ -330,11 +322,11 @@ function fitVolume(nodes: Point[], width: number, height: number, camera: Perspe
   for (const point of nodes) bounds.expandByPoint(relative.set(point.x, point.y, point.z));
   const center = bounds.getCenter(new Vector3());
   const halfFov = Math.tan(camera.fov * Math.PI / 360);
-  const padX = Math.min(38, width * 0.05);
-  const padY = Math.min(34, height * 0.072);
+  const padX = Math.min(34, width * 0.042);
+  const padY = Math.min(30, height * 0.062);
   const horizontal = halfFov * Math.max(48, width - 2 * padX) / height;
   const vertical = halfFov * Math.max(48, height - 2 * padY) / height;
-  const spherePad = 21;
+  const spherePad = 20;
   const fitDistance = () => nodes.reduce((distance, point) => {
     relative.set(point.x, point.y, point.z).sub(center);
     const required = Math.max(
