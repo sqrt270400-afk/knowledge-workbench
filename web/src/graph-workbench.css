@@ -243,10 +243,10 @@
   }
 }
 
-.graph-workspace .graph-legend .legend-note { background: radial-gradient(circle at 32% 28% var(--in-oklab), #94adc9, #5b6e86 64%, #384659); }
-.graph-workspace .graph-legend .legend-tag { background: radial-gradient(circle at 32% 28% var(--in-oklab), #8cc1bc, #4d7b76 64%, #30524e); }
-.graph-workspace .graph-legend .legend-folder { background: radial-gradient(circle at 32% 28% var(--in-oklab), #beaf9d, #877561 64%, #574a3c); }
-.graph-workspace .graph-legend .legend-entity { background: radial-gradient(circle at 32% 28% var(--in-oklab), #7d8ca1, #475365 64%, #2d3542); }
+.graph-workspace .graph-legend .legend-note { background: radial-gradient(circle at 30% 26% var(--in-oklab), #eef4ff, #9bb1d6 58%, #6c7f9f); box-shadow: 1px 1px 2px rgb(126 141 168 / 45%); }
+.graph-workspace .graph-legend .legend-tag { background: radial-gradient(circle at 30% 26% var(--in-oklab), #e8fffb, #7cc8be 58%, #4f857e); box-shadow: 1px 1px 2px rgb(110 150 145 / 45%); }
+.graph-workspace .graph-legend .legend-folder { background: radial-gradient(circle at 30% 26% var(--in-oklab), #fff9ef, #cbb8a0 58%, #8a7a67); box-shadow: 1px 1px 2px rgb(145 132 117 / 45%); }
+.graph-workspace .graph-legend .legend-entity { background: radial-gradient(circle at 30% 26% var(--in-oklab), #eff1ff, #9da5d1 58%, #6c74a1); box-shadow: 1px 1px 2px rgb(126 134 171 / 45%); }
 .graph-workspace .graph-legend .legend-explicit { border-color: #7a818e; }
 .graph-workspace .graph-legend .legend-semantic { border-color: #7a818e; }
 .graph-workspace .graph-legend button[aria-pressed="true"] i:not(.legend-explicit, .legend-semantic) { background: var(--color-blurple); border-color: var(--color-blurple); }
