@@ -355,10 +355,14 @@ def canvas_image(canvas):
     return Image.open(BytesIO(canvas.screenshot())).convert("RGB")
 
 
-def canvas_changed(before, after, min_changed_ratio=0.002, channel_threshold=12):
+def canvas_change_ratio(before, after, channel_threshold=12):
     diff = ImageChops.difference(before, after)
     changed = sum(1 for red, green, blue in diff.getdata() if max(red, green, blue) > channel_threshold)
-    return (changed / max(1, before.width * before.height)) >= min_changed_ratio
+    return changed / max(1, before.width * before.height)
+
+
+def canvas_changed(before, after, min_changed_ratio=0.002, channel_threshold=12):
+    return canvas_change_ratio(before, after, channel_threshold) >= min_changed_ratio
 
 
 def sphere_position(canvas, near=None):
@@ -475,6 +479,10 @@ def graph_camera_checks(page, canvas):
     page.wait_for_timeout(250)
     after_orbit = canvas_image(canvas)
     assert canvas_changed(before_orbit, after_orbit), "3D orbit drag did not change the rendered WebGL frame."
+    page.wait_for_timeout(150)
+    assert not canvas_changed(after_orbit, canvas_image(canvas)), (
+        "3D orbit kept moving after release with reduced motion enabled."
+    )
 
     # Mouse wheel zoom on the canvas.
     page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
@@ -518,6 +526,59 @@ def graph_camera_checks(page, canvas):
         after_zoom_in.save(output / "3d-zoom-in.png")
         after_reset.save(output / "3d-reset.png")
     print("3D spatial orbit rotation, wheel zoom, and 4-button camera controls passed.")
+
+
+def graph_inertia_checks(browser, url, state):
+    with browser.new_context(viewport={"width": 1440, "height": 900},
+                             storage_state=state, reduced_motion="no-preference") as context:
+        page = context.new_page()
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(url)
+        expect(page.get_by_role("heading", name="知识图谱", exact=True)).to_be_visible()
+        canvas = assert_3d_canvas_or_fallback(page)
+        if canvas is None:
+            print("3D fallback in use; skipped orbit inertia check.")
+            return
+        for _ in range(10):
+            if sphere_position(canvas) is not None:
+                break
+            page.wait_for_timeout(150)
+        else:
+            raise AssertionError("3D WebGL scene did not render before orbit inertia checks.")
+
+        box = canvas.bounding_box()
+        assert box is not None
+        start_x = box["x"] + 18
+        start_y = box["y"] + 18
+        tooltip = page.locator(".float-tooltip-kap")
+        page.mouse.move(start_x, start_y)
+        expect(tooltip).to_be_empty()
+        page.mouse.down()
+        try:
+            page.mouse.move(start_x + 150, start_y + 95, steps=14)
+        finally:
+            page.mouse.up()
+
+        page.wait_for_timeout(80)
+        gliding = canvas_image(canvas)
+        page.wait_for_timeout(180)
+        gliding_more = canvas_image(canvas)
+        early = canvas_change_ratio(gliding, gliding_more)
+        assert early >= .002, "3D orbit release stopped immediately despite full motion being enabled."
+
+        # Damping advances with rendered frames, so the software-rendered check
+        # watches the motion decay instead of assuming a fixed settle time.
+        page.wait_for_timeout(2500)
+        late = canvas_image(canvas)
+        page.wait_for_timeout(300)
+        still = canvas_image(canvas)
+        late_ratio = canvas_change_ratio(late, still)
+        assert late_ratio < early * .5, (
+            f"3D orbit inertia did not decay after release (early {early:.4f}, late {late_ratio:.4f})."
+        )
+        assert not errors, f"3D orbit inertia checks produced page errors: {errors}"
+        print(f"3D orbit inertia continued after release and decayed from {early:.4f} to {late_ratio:.4f}.")
 
 
 def storage_sanitization_checks(page, url):
@@ -643,6 +704,7 @@ def browser_checks(browser, url):
     assert_3d_canvas_or_fallback(page)
     storage_sanitization_checks(page, url)
     state = context.storage_state()
+    graph_inertia_checks(browser, url, state)
     neumorphism_checks(page, url)
     responsive_page_checks(browser, url, state, errors)
     widths = (320, 360, 390, 768, 1024, 1280, 1440, 1920)

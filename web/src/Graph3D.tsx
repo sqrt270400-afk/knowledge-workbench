@@ -25,6 +25,8 @@ type ViewControls = Pick<EventTarget, "addEventListener" | "removeEventListener"
   enableZoom: boolean;
   enablePan: boolean;
   enableDamping: boolean;
+  dampingFactor: number;
+  zoomToCursor: boolean;
   rotateSpeed: number;
   zoomSpeed: number;
   panSpeed: number;
@@ -66,6 +68,7 @@ const defaultCaptionOffset = 22;
 const dragAccent = new Color("#6d5dfc");
 const minZoomDistance = 75;
 const maxZoomDistance = 3200;
+const orbitDamping = .075;
 const noopRaycast = () => {};
 const endpointId = (endpoint: string | Node) => typeof endpoint === "string" ? endpoint : endpoint.id;
 
@@ -822,8 +825,11 @@ export default function Scene<N extends Node, E extends Edge>({
     controls.enableRotate = true;
     controls.enableZoom = true;
     controls.enablePan = true;
-    controls.enableDamping = false;
-    controls.rotateSpeed = .78;
+    // 轻量惯性让松手后的旋转自然收束；减少动态效果时保持即时停止。
+    controls.enableDamping = !reducedMotion;
+    controls.dampingFactor = orbitDamping;
+    controls.zoomToCursor = true;
+    controls.rotateSpeed = .88;
     controls.zoomSpeed = 1.05;
     controls.panSpeed = .85;
     controls.minDistance = minZoomDistance;
@@ -831,16 +837,30 @@ export default function Scene<N extends Node, E extends Edge>({
     controls.minPolarAngle = .12;
     controls.maxPolarAngle = Math.PI - .12;
 
+    // OrbitControls 按帧衰减，刷新率越高惯性越短。这里按实际帧间隔归一化到 60fps，
+    // 让 60、120Hz 和低帧率设备上的收束时长保持一致。
+    let last = performance.now();
+    let frame = 0;
+    const syncDamping = () => {
+      const now = performance.now();
+      const frames = Math.min(6, Math.max(.2, (now - last) / (1000 / 60)));
+      last = now;
+      controls.dampingFactor = reducedMotion ? orbitDamping : 1 - Math.pow(1 - orbitDamping, frames);
+      frame = requestAnimationFrame(syncDamping);
+    };
+    frame = requestAnimationFrame(syncDamping);
+
     controls.addEventListener("change", scheduleCaptionsStable);
     scheduleCaptionsStable();
     return () => {
+      cancelAnimationFrame(frame);
       controls.removeEventListener("change", scheduleCaptionsStable);
       if (scheduledFrame.current !== undefined) {
         cancelAnimationFrame(scheduledFrame.current);
         scheduledFrame.current = undefined;
       }
     };
-  }, [scheduleCaptionsStable]);
+  }, [reducedMotion, scheduleCaptionsStable]);
 
   useEffect(() => {
     scheduleCaptions();
